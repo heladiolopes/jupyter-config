@@ -320,6 +320,9 @@ func (a app) init(ctx context.Context, from string) error {
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("uv sync: %w", err)
 		}
+		if err := a.paths.installExtensions(); err != nil {
+			return fmt.Errorf("install Vim editing extension: %w", err)
+		}
 		fmt.Fprintf(a.out, "JupyterLab ready. Configuration at %s\n", a.paths.config)
 		return nil
 	})

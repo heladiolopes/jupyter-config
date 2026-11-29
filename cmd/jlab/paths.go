@@ -177,6 +177,32 @@ func (p paths) seed() error {
 	return copyDependencyPair(assets.Files, p.config, nil)
 }
 
+func (p paths) installExtensions() error {
+	const name = "jlab-vim-editing"
+	directory := p.jupyter("labextensions")
+	if err := privateDir(directory); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(p.jupyter(), ".labextension-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := copyTree(assets.Extensions, "_extensions/"+name, stage, nil); err != nil {
+		return err
+	}
+	target := filepath.Join(directory, name)
+	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
+		return os.Rename(stage, target)
+	} else if err != nil {
+		return err
+	}
+	if !isPrivateDir(target) {
+		return fmt.Errorf("invalid managed extension directory: %s", target)
+	}
+	return swapDirectories(stage, target)
+}
+
 func copyDependencyPair(source fs.FS, config string, report io.Writer) error {
 	names := []string{"pyproject.toml", "uv.lock"}
 	var existing int

@@ -1,0 +1,11 @@
+{
+  "extraKeybindings": [
+    {
+      "command": "jj",
+      "keys": "<Esc>",
+      "context": "insert",
+      "mapfn": "map",
+      "enabled": true
+    }
+  ]
+}

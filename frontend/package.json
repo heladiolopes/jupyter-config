@@ -1,0 +1,19 @@
+{
+  "name": "jlab-vim-editing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vim editing shortcuts for jlab",
+  "scripts": {
+    "build": "node build.cjs"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/search": "^6.5.0",
+    "@codemirror/state": "^6.4.0",
+    "@codemirror/view": "^6.26.0",
+    "@replit/codemirror-vim": "6.2.1"
+  },
+  "devDependencies": {
+    "webpack": "^5.100.0"
+  }
+}

@@ -155,10 +155,34 @@ printf '%s\n' "$@" "$UV_PROJECT_ENVIRONMENT" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE
 	if _, err := os.Stat(filepath.Join(p.state, "server.json")); !os.IsNotExist(err) {
 		t.Fatalf("legacy runtime was imported: %v", err)
 	}
+	extension := p.jupyter("labextensions", "jlab-vim-editing")
+	var manifest struct {
+		JupyterLab struct {
+			Build struct {
+				Load string `json:"load"`
+			} `json:"_build"`
+		} `json:"jupyterlab"`
+	}
+	err = json.Unmarshal([]byte(mustRead(t, filepath.Join(extension, "package.json"))), &manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.JupyterLab.Build.Load
+	if !strings.HasPrefix(entry, "static/remoteEntry.") || entry == "static/remoteEntry.js" {
+		t.Fatalf("expected a versioned extension entrypoint, got %q", entry)
+	}
+	if _, err := os.Stat(filepath.Join(extension, entry)); err != nil {
+		t.Fatal(err)
+	}
+	obsolete := filepath.Join(extension, "static", "obsolete.js")
+	mustWrite(t, obsolete, "// previous extension bundle", 0o600)
 	mustWrite(t, filepath.Join(p.config, "lab/user-settings/custom.json"), "new setting", 0o600)
 	pin := filepath.Join(p.config, ".python-version")
 	mustWrite(t, pin, "3.12\n", 0o600)
 	testCLI(t, home, true, "init", "--from", checkout)
+	if _, err := os.Stat(obsolete); !os.IsNotExist(err) {
+		t.Fatalf("obsolete extension asset survived the update: %v", err)
+	}
 	if got := mustRead(t, filepath.Join(p.config, "lab/user-settings/custom.json")); got != "new setting" {
 		t.Fatalf("reinitialization changed settings: %q", got)
 	}

@@ -132,6 +132,23 @@ env UV_PROJECT_ENVIRONMENT="$HOME/.local/share/jlab/app/venv" \
 Use `uv remove` with the same environment to remove an extension. Start
 JupyterLab again and reload the browser.
 
+## Vim shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `jj` in Insert | Return to Normal mode |
+| `x` in Normal, `p` in Visual | Delete or replace text while keeping the last yank |
+| `Alt-J/K` or `Alt-↓/↑` in Normal or Visual | Move lines down or up |
+| `Ctrl-Alt-J/K` or `Ctrl-Alt-↓/↑` in Normal or Visual | Duplicate lines below or above |
+| `saiw)`, Visual `sa)`, `sd)`, `sr)]` | Surround a word or selection, delete parentheses, or replace parentheses with brackets |
+| `yf` in a notebook's Normal mode | Copy the active cell to the notebook clipboard. Paste with `V` in Jupyter Command mode |
+| `Ctrl-N` or `Alt-N`, `Ctrl-↑/↓` | Select the next matching occurrence or add vertical cursors. Type to edit them together and press `Esc` to return to one cursor |
+| `gA` in Visual | Add a cursor at the end of every selected line and enter Insert mode |
+| `gI` in Visual | Add a cursor at the beginning of every selected line and enter Insert mode |
+
+Use `Alt-N` if your browser reserves `Ctrl-N`. Edit `jj` in the Notebook Vim
+settings. Run `jlab init` to install the bundled editing extension.
+
 ## Checks
 
 ```sh
@@ -142,3 +159,6 @@ JLAB_INTEGRATION=1 go test -v ./...
 The integration suite initializes JupyterLab in a temporary home and uses
 loopback ports. You can reuse an existing test virtual environment by setting
 `JLAB_TEST_PYTHON` to its `bin/python` path.
+
+To rebuild the prebuilt Vim extension after changing its source, run
+`npm ci --prefix frontend` and `npm run --prefix frontend build`.
