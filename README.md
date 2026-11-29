@@ -7,7 +7,7 @@ as a notebook kernel.
 ## Install
 
 Requires Linux or macOS, Go 1.23+, and [uv](https://docs.astral.sh/uv/) on your
-PATH. uv provides a compatible Python 3.11+ if needed.
+PATH. JupyterLab uses Python 3.14 by default. uv installs it if needed.
 
 ```sh
 go install github.com/heladiolopes/jupyter-config/cmd/jlab@latest
@@ -30,6 +30,9 @@ jlab init --from ~/dev/jupyterlab-config
 The import preserves existing destination files and reports conflicts. Keep
 the old checkout if you want to retrieve its workspaces or logs. Run `jlab init`
 again to sync the installed environment after restoring your configuration.
+To upgrade an existing installation, stop its sessions and run `jlab init`
+with the updated binary. The app version is set in
+`~/.config/jlab/.python-version`. An existing pin is preserved.
 
 ## Run sessions
 
@@ -79,7 +82,9 @@ jlab kernel list
 ```
 
 Select **Python (my-project)** in the notebook. Install project libraries in
-that environment. For widget layouts, also install `ipywidgets` in the project.
+that environment. A project can use a different Python version from JupyterLab
+as long as it has a compatible version of `ipykernel`. For widget layouts,
+also install `ipywidgets` in the project.
 
 ```sh
 jlab kernel add my-project --python .venv/bin/python --replace

@@ -163,23 +163,15 @@ func copyTree(source fs.FS, root, destination string, report io.Writer) error {
 		if entry.Type() != 0 {
 			return fmt.Errorf("cannot import non-regular file %s", path)
 		}
-		data, err := fs.ReadFile(source, path)
-		if err != nil {
-			return err
-		}
-		if err := writeFile(target, data, false); errors.Is(err, fs.ErrExist) {
-			if report != nil {
-				fmt.Fprintf(report, "Kept existing %s\n", target)
-			}
-			return nil
-		} else {
-			return err
-		}
+		return copyFile(source, path, target, report)
 	})
 }
 
 func (p paths) seed() error {
 	if err := copyTree(assets.Files, "_defaults", p.config, nil); err != nil {
+		return err
+	}
+	if err := copyFile(assets.Files, ".python-version", filepath.Join(p.config, ".python-version"), nil); err != nil {
 		return err
 	}
 	return copyDependencyPair(assets.Files, p.config, nil)
@@ -234,7 +226,7 @@ func (p paths) importCheckout(source string, report io.Writer) error {
 	if _, err := fs.Stat(files, config); errors.Is(err, fs.ErrNotExist) {
 		config = "_defaults"
 	}
-	if err := importFile(files, config+"/jupyter_server_config.py", filepath.Join(p.config, "jupyter_server_config.py"), report); err != nil {
+	if err := copyFile(files, config+"/jupyter_server_config.py", filepath.Join(p.config, "jupyter_server_config.py"), report); err != nil {
 		return fmt.Errorf("import checkout %s: %w", dir, err)
 	}
 	if err := copyDependencyPair(files, p.config, report); err != nil {
@@ -256,13 +248,15 @@ func (p paths) importCheckout(source string, report io.Writer) error {
 	return nil
 }
 
-func importFile(source fs.FS, path, destination string, report io.Writer) error {
+func copyFile(source fs.FS, path, destination string, report io.Writer) error {
 	data, err := fs.ReadFile(source, path)
 	if err != nil {
 		return err
 	}
 	if err := writeFile(destination, data, false); errors.Is(err, fs.ErrExist) {
-		fmt.Fprintf(report, "Kept existing %s\n", destination)
+		if report != nil {
+			fmt.Fprintf(report, "Kept existing %s\n", destination)
+		}
 		return nil
 	} else {
 		return err

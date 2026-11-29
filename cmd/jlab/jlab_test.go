@@ -138,6 +138,7 @@ printf '%s\n' "$@" "$UV_PROJECT_ENVIRONMENT" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE
 		}
 	}
 	for path, expected := range map[string]string{
+		filepath.Join(p.config, ".python-version"):               "3.14\n",
 		filepath.Join(p.config, "jupyter_server_config.py"):      "# custom",
 		filepath.Join(p.config, "lab/user-settings/custom.json"): "custom setting",
 		filepath.Join(p.config, "pyproject.toml"):                "# manifest",
@@ -155,9 +156,14 @@ printf '%s\n' "$@" "$UV_PROJECT_ENVIRONMENT" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE
 		t.Fatalf("legacy runtime was imported: %v", err)
 	}
 	mustWrite(t, filepath.Join(p.config, "lab/user-settings/custom.json"), "new setting", 0o600)
+	pin := filepath.Join(p.config, ".python-version")
+	mustWrite(t, pin, "3.12\n", 0o600)
 	testCLI(t, home, true, "init", "--from", checkout)
 	if got := mustRead(t, filepath.Join(p.config, "lab/user-settings/custom.json")); got != "new setting" {
 		t.Fatalf("reinitialization changed settings: %q", got)
+	}
+	if got := mustRead(t, pin); got != "3.12\n" {
+		t.Fatalf("reinitialization changed the Python pin: %q", got)
 	}
 }
 
