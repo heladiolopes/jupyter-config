@@ -1,36 +1,76 @@
 # Local JupyterLab
 
-A shared JupyterLab environment for extensions, shortcuts, and settings. Each project uses its own Python environment as a kernel. Global kernels are also available.
+A shared JupyterLab environment for extensions, shortcuts, and settings. Run a
+background session for each project and use the project's own Python environment
+as a notebook kernel.
 
 ## Install
 
-Requires Linux, Python 3.11+, and [uv](https://docs.astral.sh/uv/).
+Requires Linux or macOS, Go 1.23+, and [uv](https://docs.astral.sh/uv/) on your
+PATH. uv provides a compatible Python 3.11+ if needed.
 
 ```sh
-./install.sh
+go install github.com/heladiolopes/jupyter-config/cmd/jlab@latest
+jlab init
 ```
 
-This creates the application environment and installs `jlab` in `~/.local/bin`. Add that directory to your shell's PATH if needed. Keep this repository in place.
+To build from this checkout, run `go install ./cmd/jlab`. Go puts the binary
+in `GOBIN` or, by default, in `$(go env GOPATH)/bin`. Add that directory to
+your PATH.
 
-## Run
+To migrate from the shell launcher, stop any running legacy server using the
+old launcher first. Check that `command -v jlab` now points to the Go binary.
+Import your old server settings, Lab preferences, extension dependencies, and
+private kernels before initializing with the bundled defaults.
+
+```sh
+jlab init --from ~/dev/jupyterlab-config
+```
+
+The import preserves existing destination files and reports conflicts. Keep
+the old checkout if you want to retrieve its workspaces or logs. Run `jlab init`
+again to sync the installed environment after restoring your configuration.
+
+## Run sessions
 
 ```sh
 cd ~/dev/my-project
-jlab start                         # Use the current directory as the root
+jlab start
 jlab status
 jlab url
 jlab logs --follow
-jlab restart                       # Keep the previous root and port
-jlab restart --root ~/dev/my-project
-jlab stop                          # Stop Lab and its running kernels
-jlab help                          # Show all commands
+jlab restart
+jlab stop
 ```
 
-Open the printed URL in your browser. Lab runs in the background at `127.0.0.1:8888`. Use `--root` or `--port` with `start` or `restart` to change these options.
+Open the URL printed by `start`. Each session runs in the background and
+listens on loopback. The first available port from 8888 is used by default.
+Use `--port` to request a specific port, or `--root` to choose a project
+directory. `restart` reuses the previous root and port unless you override
+them.
+
+By default, commands select the session for your current directory. New
+sessions use the directory basename as their name. Each project can have one
+running session. Use `--session NAME` to start with a custom name or to
+control a session from another directory. If projects share a basename, give
+the second session a different name.
+
+```sh
+jlab start --root ~/dev/experiments --session experiments
+jlab list
+jlab status --session experiments
+jlab stop --session experiments
+jlab help
+```
+
+`stop` requests a graceful Jupyter shutdown and escalates to process signals
+if the server or its local kernels get stuck. `jlab stop --force` skips
+graceful shutdown. Use the same XDG data and state paths in shells that manage
+the same sessions.
 
 ## Add a project kernel
 
-Run from your project directory:
+Run from your project directory.
 
 ```sh
 uv add --dev ipykernel
@@ -38,34 +78,62 @@ jlab kernel add my-project --python .venv/bin/python
 jlab kernel list
 ```
 
-Select **Python (my-project)** in the notebook. Install project libraries in that environment.
+Select **Python (my-project)** in the notebook. Install project libraries in
+that environment. For widget layouts, also install `ipywidgets` in the project.
 
 ```sh
 jlab kernel add my-project --python .venv/bin/python --replace
 jlab kernel remove my-project
 ```
 
-Register again if the environment moves. Removal only deletes this instance's registration; global kernels and project environments stay intact. For widget layouts, also install `ipywidgets` in the project.
+Register again if the environment moves. Removal affects only the private
+registration. Global kernels and project environments stay available.
 
-## Customize
+## Files and customization
 
-Change shortcuts and preferences in **Settings → Settings Editor**. Settings are saved under `config/lab/user-settings/`; commit them to reuse your setup. Server settings live in `config/jupyter_server_config.py`. Local runtime data stays in ignored `.state/`.
+| Files | Default location |
+| --- | --- |
+| Server settings, Lab preferences, and extension manifests | `~/.config/jlab/` |
+| Shared JupyterLab environment | `~/.local/share/jlab/app/` |
+| Private kernels and persistent Jupyter data | `~/.local/share/jlab/jupyter/` |
+| Logs, saved workspaces, and session state | `~/.local/state/jlab/sessions/<name>/` |
+| uv cache | `~/.cache/jlab/uv/` |
+| Live connection and runtime files | `$XDG_RUNTIME_DIR/jlab/`, or `~/.local/state/jlab/runtime/` |
 
-Ruff organizes imports and formats Python cells. Basedpyright uses basic type checking and discovers `.venv` in the startup root. Its environment applies to the whole instance; changing notebook kernels does not change it. Without a project `.venv`, it uses the application environment.
+The layout is the same on Linux and macOS. Set absolute `XDG_DATA_HOME`,
+`XDG_STATE_HOME`, or `XDG_CACHE_HOME` paths to move the corresponding
+directories. `XDG_RUNTIME_DIR`, when set, must be owned by you and have mode
+`0700`. Keep `pyproject.toml` and `uv.lock` together when backing up configuration.
 
-Manage extensions from this repository:
+Change shortcuts and preferences in **Settings → Settings Editor**. Lab
+writes settings to `~/.config/jlab/lab/user-settings/`. Server settings live in
+`~/.config/jlab/jupyter_server_config.py`.
+
+Ruff formats Python cells. Basedpyright discovers `.venv` in the session's
+root and uses it for import resolution. Its environment applies to the whole
+session. If the project has no `.venv`, it uses the JupyterLab environment.
+
+Stop active sessions before changing shared extensions. Use the following
+commands with the default XDG paths, or substitute the corresponding paths
+if you have moved them.
 
 ```sh
-uv add <extension-package>
-uv remove <extension-package>
-jlab restart
+env UV_PROJECT_ENVIRONMENT="$HOME/.local/share/jlab/app/venv" \
+    UV_PYTHON_INSTALL_DIR="$HOME/.local/share/jlab/app/python" \
+    UV_CACHE_DIR="$HOME/.cache/jlab/uv" \
+    uv add --project "$HOME/.config/jlab" <extension-package>
 ```
 
-Commit `pyproject.toml` and `uv.lock` after dependency changes. Reload the browser after changing extensions or settings.
+Use `uv remove` with the same environment to remove an extension. Start
+JupyterLab again and reload the browser.
 
 ## Checks
 
 ```sh
-.venv/bin/python -m unittest discover -s tests -v
-bash -n bin/jlab install.sh
+go test ./...
+JLAB_INTEGRATION=1 go test -v ./...
 ```
+
+The integration suite initializes JupyterLab in a temporary home and uses
+loopback ports. You can reuse an existing test virtual environment by setting
+`JLAB_TEST_PYTHON` to its `bin/python` path.

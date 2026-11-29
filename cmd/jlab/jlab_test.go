@@ -1,0 +1,457 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("JLAB_TEST_SUBPROCESS") == "1" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func testPaths(t *testing.T) paths {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, key := range []string{
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+		"XDG_RUNTIME_DIR", "JUPYTER_CONFIG_PATH", "JUPYTER_PATH", "JUPYTER_DATA_DIR",
+	} {
+		t.Setenv(key, "")
+	}
+	p, err := resolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func testBinary(t *testing.T, cwd string, args ...string) *exec.Cmd {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Env = overrideEnv(os.Environ(), map[string]string{"JLAB_TEST_SUBPROCESS": "1"})
+	cmd.Dir = cwd
+	return cmd
+}
+
+func testCLI(t *testing.T, cwd string, success bool, args ...string) string {
+	t.Helper()
+	data, err := testBinary(t, cwd, args...).CombinedOutput()
+	if (err == nil) != success {
+		t.Fatalf("jlab %v: %v\n%s", args, err, data)
+	}
+	return string(data)
+}
+
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustWrite(t *testing.T, path, data string, mode os.FileMode) {
+	t.Helper()
+	mustMkdir(t, filepath.Dir(path))
+	if err := os.WriteFile(path, []byte(data), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestDirectoriesAndImport(t *testing.T) {
+	defaults := testPaths(t)
+	home := os.Getenv("HOME")
+	if defaults.config != filepath.Join(home, ".config/jlab") ||
+		defaults.data != filepath.Join(home, ".local/share/jlab") ||
+		defaults.state != filepath.Join(home, ".local/state/jlab") ||
+		defaults.cache != filepath.Join(home, ".cache/jlab") ||
+		defaults.runtime != filepath.Join(defaults.state, "runtime") {
+		t.Fatalf("unexpected defaults: %+v", defaults)
+	}
+
+	overrides := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(overrides, "unused"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(overrides, "data"))
+	t.Setenv("XDG_STATE_HOME", "relative")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(overrides, "cache"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(overrides, "runtime"))
+	p, err := resolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.config != defaults.config || p.state != defaults.state || p.runtime != defaults.runtime ||
+		p.data != filepath.Join(overrides, "data/jlab") || p.cache != filepath.Join(overrides, "cache/jlab") {
+		t.Fatalf("unexpected overrides: %+v", p)
+	}
+	mustMkdir(t, filepath.Join(overrides, "runtime"))
+	if current, err := resolvePaths(); err != nil || current.runtime != filepath.Join(overrides, "runtime/jlab") {
+		t.Fatalf("private runtime ignored: %+v, %v", current, err)
+	}
+
+	tools, checkout := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	mustWrite(t, filepath.Join(tools, "uv"), `#!/bin/sh
+printf '%s\n' "$@" "$UV_PROJECT_ENVIRONMENT" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE_DIR"
+`, 0o700)
+	mustWrite(t, filepath.Join(checkout, "config/jupyter_server_config.py"), "# custom", 0o600)
+	mustWrite(t, filepath.Join(checkout, "config/lab/user-settings/custom.json"), "custom setting", 0o600)
+	mustWrite(t, filepath.Join(checkout, "pyproject.toml"), "# manifest", 0o600)
+	mustWrite(t, filepath.Join(checkout, "uv.lock"), "# lockfile", 0o600)
+	mustWrite(t, filepath.Join(checkout, ".state/share/jupyter/kernels/old/kernel.json"), "old kernel", 0o600)
+	mustWrite(t, filepath.Join(checkout, ".state/server.json"), "legacy state", 0o600)
+	output := testCLI(t, home, true, "init", "--from", checkout)
+	for _, expected := range []string{p.app("venv"), p.app("python"), filepath.Join(p.cache, "uv"), "--locked"} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("uv invocation missing %q: %s", expected, output)
+		}
+	}
+	for path, expected := range map[string]string{
+		filepath.Join(p.config, "jupyter_server_config.py"):      "# custom",
+		filepath.Join(p.config, "lab/user-settings/custom.json"): "custom setting",
+		filepath.Join(p.config, "pyproject.toml"):                "# manifest",
+		filepath.Join(p.config, "uv.lock"):                       "# lockfile",
+		p.jupyter("kernels", "old", "kernel.json"):               "old kernel",
+	} {
+		if got := mustRead(t, path); got != expected {
+			t.Errorf("%s contains %q, want %q", path, got, expected)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(p.config, "lab/user-settings/@jupyterlab/shortcuts-extension/shortcuts.jupyterlab-settings")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(p.state, "server.json")); !os.IsNotExist(err) {
+		t.Fatalf("legacy runtime was imported: %v", err)
+	}
+	mustWrite(t, filepath.Join(p.config, "lab/user-settings/custom.json"), "new setting", 0o600)
+	testCLI(t, home, true, "init", "--from", checkout)
+	if got := mustRead(t, filepath.Join(p.config, "lab/user-settings/custom.json")); got != "new setting" {
+		t.Fatalf("reinitialization changed settings: %q", got)
+	}
+}
+
+func TestStopIgnoresReusedPID(t *testing.T) {
+	p := testPaths(t)
+	store := sessionStore{root: p.state}
+	mustMkdir(t, p.state)
+	process, err := processInfo(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	process.Stamp += "-other-process"
+	project := t.TempDir()
+	meta := &session{
+		Name: "stale", Root: project, Port: 8888, Phase: running, Generation: "previous",
+		Server: processSession{Leader: process},
+	}
+	if err := store.write(meta); err != nil {
+		t.Fatal(err)
+	}
+	testCLI(t, project, true, "stop", "--force", "--session", "stale")
+	if current, err := store.read("stale"); err != nil || current.Phase != stopped {
+		t.Fatalf("stale metadata not cleared: %+v, %v", current, err)
+	}
+}
+
+func integrationEnv(t *testing.T) paths {
+	t.Helper()
+	p := testPaths(t)
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	resolved, err := resolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.runtime = resolved.runtime
+	if python := os.Getenv("JLAB_TEST_PYTHON"); python != "" {
+		python, err := filepath.Abs(python)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.seed(); err != nil {
+			t.Fatal(err)
+		}
+		mustMkdir(t, p.app())
+		venv := filepath.Dir(filepath.Dir(python))
+		if err := os.Symlink(venv, p.app("venv")); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		testCLI(t, t.TempDir(), true, "init")
+		if err := os.RemoveAll(p.cache); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+func readSession(t *testing.T, store sessionStore, name string) *session {
+	t.Helper()
+	meta, err := store.read(name)
+	if err != nil || meta == nil {
+		t.Fatalf("read session %q: %v", name, err)
+	}
+	return meta
+}
+
+func testAPI(t *testing.T, meta *session, method, path, payload string) []byte {
+	t.Helper()
+	req, err := http.NewRequest(method, meta.address()+path, strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "token "+meta.Token)
+	req.Header.Set("Content-Type", "application/json")
+	response, err := loopbackClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode >= 300 {
+		t.Fatalf("%s %s: %v %s\n%s", method, path, err, response.Status, body)
+	}
+	return body
+}
+
+func startBusyKernel(t *testing.T, python string, meta *session) {
+	t.Helper()
+	data := testAPI(t, meta, "POST", "/api/kernels", `{"name":"global-test"}`)
+	var kernel struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(data, &kernel); err != nil || kernel.ID == "" {
+		t.Fatalf("invalid kernel response: %v %s", err, data)
+	}
+	connection := filepath.Join(meta.Runtime, "kernel-"+kernel.ID+".json")
+	progress := filepath.Join(meta.Runtime, "executing")
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-B", "-c", `
+import pathlib
+import sys
+import time
+from jupyter_client import BlockingKernelClient
+
+client = BlockingKernelClient(connection_file=sys.argv[1])
+client.load_connection_file()
+client.start_channels()
+client.wait_for_ready(timeout=15)
+client.execute(
+    "import pathlib, time; "
+    f"pathlib.Path({sys.argv[2]!r}).touch(); "
+    "time.sleep(60)"
+)
+deadline = time.monotonic() + 5
+while not pathlib.Path(sys.argv[2]).exists() and time.monotonic() < deadline:
+    time.sleep(0.1)
+assert pathlib.Path(sys.argv[2]).is_file()
+client.stop_channels()
+`, connection, progress)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run a long kernel task: %v\n%s", err, output)
+	}
+}
+
+func TestJupyterSessions(t *testing.T) {
+	if os.Getenv("JLAB_INTEGRATION") == "" {
+		t.Skip("set JLAB_INTEGRATION=1 to run live JupyterLab tests")
+	}
+
+	p := integrationEnv(t)
+	store := sessionStore{root: p.state}
+	projects, userData := t.TempDir(), t.TempDir()
+	first := filepath.Join(projects, "one", "reports")
+	second := filepath.Join(projects, "two", "reports")
+	slow := filepath.Join(projects, "slow-start")
+	alias := filepath.Join(projects, "alias")
+	for _, root := range []string{first, second, slow} {
+		mustMkdir(t, root)
+	}
+	if err := os.Symlink(first, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JUPYTER_DATA_DIR", userData)
+	globalSpec := filepath.Join(userData, "kernels", "global-test", "kernel.json")
+	python, err := p.python()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := json.Marshal(map[string]any{
+		"argv":         []string{python, "-m", "ipykernel_launcher", "-f", "{connection_file}"},
+		"display_name": "Global test", "language": "python",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, globalSpec, string(spec), 0o600)
+	for _, name := range []string{"reports", "analysis", "slow-start"} {
+		t.Cleanup(func() { testCLI(t, projects, true, "stop", "--force", "--session", name) })
+	}
+
+	var left, right bytes.Buffer
+	one, two := testBinary(t, first, "start"), testBinary(t, first, "start")
+	one.Stdout, one.Stderr = &left, &left
+	two.Stdout, two.Stderr = &right, &right
+	if err := one.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := two.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := one.Wait(); err != nil {
+		t.Fatalf("first startup: %v\n%s", err, &left)
+	}
+	if err := two.Wait(); err != nil {
+		t.Fatalf("second startup: %v\n%s", err, &right)
+	}
+	if got := strings.Count(left.String()+right.String(), "already running"); got != 1 {
+		t.Fatalf("concurrent starts did not converge: %s\n%s", &left, &right)
+	}
+
+	firstMeta := readSession(t, store, "reports")
+	testCLI(t, alias, false, "start", "--session", "duplicate")
+	testCLI(t, second, false, "start")
+	testCLI(t, second, true, "start", "--session", "analysis")
+	secondMeta := readSession(t, store, "analysis")
+	if firstMeta.Port == secondMeta.Port {
+		t.Fatalf("two sessions share port %d", firstMeta.Port)
+	}
+	testCLI(t, second, true, "status")
+	testCLI(t, first, false, "restart", "--root", filepath.Join(projects, "missing"))
+	testCLI(t, first, false, "restart", "--port", strconv.Itoa(secondMeta.Port))
+	if current := readSession(t, store, "reports"); current.Generation != firstMeta.Generation {
+		t.Fatal("invalid restart stopped the original session")
+	}
+
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	testCLI(t, slow, false, "start", "--port", strconv.Itoa(port))
+	listener.Close()
+
+	testCLI(t, first, false, "kernel", "remove", "global-test")
+	testCLI(t, first, true, "kernel", "add", "global-test", "--python", python, "--replace", "--display-name", "Private override")
+	listing := testCLI(t, first, true, "kernel", "list")
+	if !strings.Contains(listing, "Private override") ||
+		!strings.Contains(string(testAPI(t, firstMeta, "GET", "/api/kernelspecs", "")), "Private override") {
+		t.Fatal("private override missing from CLI or server discovery")
+	}
+	testCLI(t, first, true, "kernel", "add", "--python", python, "global-test", "--replace", "--display-name", "Replacement")
+	if !strings.Contains(testCLI(t, first, true, "kernel", "list"), "Replacement") {
+		t.Fatal("private registration was not replaced")
+	}
+	testCLI(t, first, true, "kernel", "remove", "global-test")
+	mustRead(t, globalSpec)
+
+	startBusyKernel(t, python, firstMeta)
+	busy := readSession(t, store, "reports")
+	testCLI(t, first, true, "stop")
+	if alive, err := busy.alive(); err != nil || alive {
+		t.Fatalf("busy kernel survived shutdown: %v, %v", alive, err)
+	}
+
+	workspaces := filepath.Join(store.dir("reports"), "workspaces", "sentinel")
+	mustWrite(t, workspaces, "saved", 0o600)
+	testCLI(t, first, true, "restart")
+	firstMeta = readSession(t, store, "reports")
+	if mustRead(t, workspaces) != "saved" {
+		t.Fatal("workspace did not survive restart")
+	}
+	testAPI(t, firstMeta, "POST", "/api/kernels", `{"name":"global-test"}`)
+	busy = readSession(t, store, "reports")
+	if len(busy.Kernels) != 1 {
+		t.Fatalf("kernel process is not tracked: %+v", busy.Kernels)
+	}
+	// Simulate a server stuck in a long callback and a kernel that cannot
+	// respond to shutdown or SIGTERM. The CLI must escalate independently.
+	for _, pid := range []int{busy.Server.Child.PID, busy.Kernels[0].Child.PID} {
+		if err := unix.Kill(pid, unix.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testCLI(t, first, true, "stop")
+	if alive, err := busy.alive(); err != nil || alive {
+		t.Fatalf("stalled processes survived shutdown: %v, %v", alive, err)
+	}
+	testCLI(t, second, true, "status")
+
+	secondMeta = readSession(t, store, "analysis")
+	testAPI(t, secondMeta, "POST", "/api/kernels", `{"name":"global-test"}`)
+	orphan := readSession(t, store, "analysis")
+	if len(orphan.Kernels) != 1 {
+		t.Fatalf("kernel process is not tracked: %+v", orphan.Kernels)
+	}
+	if err := unix.Kill(orphan.Kernels[0].Child.PID, unix.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Kill(orphan.Server.Child.PID, unix.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(orphan.Runtime); err != nil {
+		t.Fatal(err)
+	}
+	testCLI(t, second, true, "stop", "--force")
+	if alive, err := orphan.alive(); err != nil || alive {
+		t.Fatalf("orphaned processes survived shutdown: %v, %v", alive, err)
+	}
+
+	configFile := filepath.Join(p.config, "jupyter_server_config.py")
+	config := mustRead(t, configFile)
+	mustWrite(t, configFile, config+"\nif Path.cwd().name == 'slow-start':\n    import time\n    time.sleep(30)\n", 0o600)
+	pending := testBinary(t, slow, "start")
+	var pendingOutput bytes.Buffer
+	pending.Stdout, pending.Stderr = &pendingOutput, &pendingOutput
+	if err := pending.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if meta, err := store.read("slow-start"); err != nil {
+			t.Fatal(err)
+		} else if meta != nil && meta.Server.Child.PID != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("slow session did not start")
+		}
+		time.Sleep(pollInterval)
+	}
+	testCLI(t, slow, true, "stop", "--force")
+	if err := pending.Wait(); err == nil ||
+		!strings.Contains(pendingOutput.String(), "startup canceled") {
+		t.Fatalf("startup was not canceled: %v\n%s", err, pendingOutput.String())
+	}
+}
