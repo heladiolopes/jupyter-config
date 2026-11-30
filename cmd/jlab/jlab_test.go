@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -188,6 +189,85 @@ printf '%s\n' "$@" "$UV_PROJECT_ENVIRONMENT" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE
 	}
 	if got := mustRead(t, pin); got != "3.12\n" {
 		t.Fatalf("reinitialization changed the Python pin: %q", got)
+	}
+}
+
+func TestInitRepairsLabStaticLinks(t *testing.T) {
+	p := testPaths(t)
+	home := os.Getenv("HOME")
+	tools := t.TempDir()
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("UV_LINK_MODE", "symlink")
+	t.Setenv("JLAB_TEST_REPAIR_STATIC", "1")
+	mustWrite(t, filepath.Join(tools, "uv"), `#!/bin/sh
+set -eu
+printf '%s\n' "$@"
+case " $* " in
+    *' --link-mode copy '*) ;;
+    *) exit 1 ;;
+esac
+case " $* " in
+    *' --reinstall-package jupyterlab '*)
+        if [ "$JLAB_TEST_REPAIR_STATIC" = 1 ]; then
+            asset="$UV_PROJECT_ENVIRONMENT/share/jupyter/lab/static/main.test.js"
+            rm "$asset"
+            printf 'bundle' > "$asset"
+        fi
+        ;;
+esac
+`, 0o700)
+
+	const reinstall = "--reinstall-package\njupyterlab\n"
+	if output := testCLI(t, home, true, "init"); strings.Contains(output, reinstall) {
+		t.Fatalf("fresh init requested reinstall: %s", output)
+	}
+
+	// A symlinked venv parent must still allow links within the static root.
+	venv := t.TempDir()
+	if err := os.Symlink(venv, p.app("venv")); err != nil {
+		t.Fatal(err)
+	}
+	static := filepath.Join(venv, "share", "jupyter", "lab", "static")
+	asset := filepath.Join(static, "main.test.js")
+	local := filepath.Join(static, "bundle.js")
+	mustWrite(t, local, "bundle", 0o600)
+	if err := os.Symlink(local, asset); err != nil {
+		t.Fatal(err)
+	}
+	if output := testCLI(t, home, true, "init"); strings.Contains(output, reinstall) {
+		t.Fatalf("init requested reinstall for an in-tree link: %s", output)
+	}
+
+	external := filepath.Join(static+"-cache", "bundle.js")
+	mustWrite(t, external, "bundle", 0o600)
+	for _, target := range []string{external, filepath.Join(static, "missing.js")} {
+		if err := os.Remove(asset); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, asset); err != nil {
+			t.Fatal(err)
+		}
+		if output := testCLI(t, home, true, "init"); !strings.Contains(output, reinstall) {
+			t.Fatalf("init did not request reinstall for %s: %s", target, output)
+		}
+		if info, err := os.Lstat(asset); err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("reinstall did not produce a regular bundle: %v, %v", info, err)
+		}
+		if output := testCLI(t, home, true, "init"); strings.Contains(output, reinstall) {
+			t.Fatalf("healthy init requested reinstall: %s", output)
+		}
+	}
+
+	if err := os.Remove(asset); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(external, asset); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JLAB_TEST_REPAIR_STATIC", "0")
+	output := testCLI(t, home, false, "init")
+	if !strings.Contains(output, "still has a dangling or out-of-tree symlink after reinstall") {
+		t.Fatalf("init did not report the failed repair: %s", output)
 	}
 }
 
@@ -370,6 +450,14 @@ func TestJupyterSessions(t *testing.T) {
 	}
 
 	firstMeta := readSession(t, store, "reports")
+	lab := testAPI(t, firstMeta, "GET", "/lab", "")
+	bundle := regexp.MustCompile(`/static/lab/main\.[^"'\s?]+\.js`).Find(lab)
+	if len(bundle) == 0 {
+		t.Fatal("JupyterLab page did not advertise a main JavaScript bundle")
+	}
+	if body := testAPI(t, firstMeta, "GET", string(bundle), ""); len(body) == 0 {
+		t.Fatal("JupyterLab served an empty main JavaScript bundle")
+	}
 	testCLI(t, alias, false, "start", "--session", "duplicate")
 	testCLI(t, second, false, "start")
 	testCLI(t, second, true, "start", "--session", "analysis")

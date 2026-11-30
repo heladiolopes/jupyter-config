@@ -314,11 +314,28 @@ func (a app) init(ctx context.Context, from string) error {
 		if _, err := a.paths.bridge(); err != nil {
 			return err
 		}
-		cmd := exec.CommandContext(ctx, uv, "sync", "--locked", "--project", a.paths.config)
+		asset, err := a.paths.invalidLabStaticLink()
+		if err != nil {
+			return fmt.Errorf("check JupyterLab static assets: %w", err)
+		}
+		args := []string{"sync", "--locked", "--link-mode", "copy", "--project", a.paths.config}
+		if asset != "" {
+			args = append(args, "--reinstall-package", "jupyterlab")
+		}
+		cmd := exec.CommandContext(ctx, uv, args...)
 		cmd.Dir, cmd.Env = a.paths.config, a.paths.uvEnv()
 		cmd.Stdout, cmd.Stderr = a.out, a.err
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("uv sync: %w", err)
+		}
+		if asset != "" {
+			remaining, err := a.paths.invalidLabStaticLink()
+			if err != nil {
+				return fmt.Errorf("verify JupyterLab static assets: %w", err)
+			}
+			if remaining != "" {
+				return fmt.Errorf("JupyterLab static asset %s still has a dangling or out-of-tree symlink after reinstall", remaining)
+			}
 		}
 		if err := a.paths.installExtensions(); err != nil {
 			return fmt.Errorf("install Vim editing extension: %w", err)

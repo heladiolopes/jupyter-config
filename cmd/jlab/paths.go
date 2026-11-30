@@ -116,6 +116,45 @@ func (p paths) uvEnv() []string {
 	})
 }
 
+// Tornado confines resolved static asset paths to the resolved static root.
+func (p paths) invalidLabStaticLink() (string, error) {
+	root, err := filepath.EvalSymlinks(p.app("venv", "share", "jupyter", "lab", "static"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	var invalid string
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		target, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			invalid = path
+			return fs.SkipAll
+		}
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(root, target)
+		if err != nil {
+			return err
+		}
+		if relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+			invalid = path
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return invalid, err
+}
+
 func overrideEnv(env []string, values map[string]string) []string {
 	result := make([]string, 0, len(env)+len(values))
 	for _, entry := range env {

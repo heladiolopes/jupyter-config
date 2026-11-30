@@ -31,8 +31,10 @@ The import preserves existing destination files and reports conflicts. Keep
 the old checkout if you want to retrieve its workspaces or logs. Run `jlab init`
 again to sync the installed environment after restoring your configuration.
 To upgrade an existing installation, stop its sessions and run `jlab init`
-with the updated binary. The app version is set in
-`~/.config/jlab/.python-version`. An existing pin is preserved.
+with the updated binary. Init uses copy mode and reinstalls JupyterLab if it
+finds a broken static asset symlink or one pointing outside the static
+directory. This repairs the associated 403 errors. The Python version is set
+in `~/.config/jlab/.python-version`. An existing pin is preserved.
 
 ## Run sessions
 
@@ -126,11 +128,11 @@ if you have moved them.
 env UV_PROJECT_ENVIRONMENT="$HOME/.local/share/jlab/app/venv" \
     UV_PYTHON_INSTALL_DIR="$HOME/.local/share/jlab/app/python" \
     UV_CACHE_DIR="$HOME/.cache/jlab/uv" \
-    uv add --project "$HOME/.config/jlab" <extension-package>
+    uv add --link-mode copy --project "$HOME/.config/jlab" <extension-package>
 ```
 
-Use `uv remove` with the same environment to remove an extension. Start
-JupyterLab again and reload the browser.
+Use `uv remove --link-mode copy` with the same environment to remove an
+extension. Start JupyterLab again and reload the browser.
 
 ## Vim shortcuts
 
