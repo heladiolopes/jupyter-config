@@ -9,8 +9,12 @@ const provided = [
   "@codemirror/state",
   "@codemirror/view",
   "@jupyterlab/apputils",
+  "@jupyterlab/application",
   "@jupyterlab/codemirror",
   "@jupyterlab/notebook",
+  "@jupyterlab/lsp",
+  "@jupyterlab/statusbar",
+  "@lumino/widgets",
   "@lezer/common",
   "@replit/codemirror-vim",
 ];

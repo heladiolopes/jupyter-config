@@ -116,6 +116,14 @@ Change shortcuts and preferences in **Settings → Settings Editor**. Lab
 writes settings to `~/.config/jlab/lab/user-settings/`. Server settings live in
 `~/.config/jlab/jupyter_server_config.py`.
 
+Click **Diagnostics (N)** on the right of the bottom status bar to open the LSP
+diagnostics panel. The count includes all diagnostics in the active notebook or
+file, including warnings, and updates as the LSP checks your edits.
+The icon shows a red error symbol, an amber warning triangle, an information
+symbol, or a check mark when the active document has no diagnostics.
+Click a diagnostic to jump to its location in the notebook
+or file. Run `jlab init` after upgrading to install the updated bundled extension.
+
 Ruff formats Python cells. Basedpyright discovers `.venv` in the session's
 root and uses it for import resolution. Its environment applies to the whole
 session. If the project has no `.venv`, it uses the JupyterLab environment.

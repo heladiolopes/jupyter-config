@@ -3,8 +3,12 @@ import { selectNextOccurrence } from "@codemirror/search";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
 import { Clipboard } from "@jupyterlab/apputils";
+import { ILabShell } from "@jupyterlab/application";
 import { EditorExtensionRegistry, IEditorExtensionRegistry } from "@jupyterlab/codemirror";
 import { INotebookTracker } from "@jupyterlab/notebook";
+import { ILSPDocumentConnectionManager, ILSPFeatureManager } from "@jupyterlab/lsp";
+import { IStatusBar } from "@jupyterlab/statusbar";
+import { Widget } from "@lumino/widgets";
 import { getCM, Vim } from "@replit/codemirror-vim";
 
 import { editSurround } from "./surround.js";
@@ -316,7 +320,7 @@ class EditingKeys {
   }
 }
 
-export default {
+const editingPlugin = {
   id: "jlab-vim-editing:plugin",
   autoStart: true,
   requires: [IEditorExtensionRegistry, INotebookTracker],
@@ -331,3 +335,116 @@ export default {
     });
   },
 };
+
+const diagnosticsPlugin = {
+  id: "jlab-vim-editing:diagnostics-status",
+  autoStart: true,
+  optional: [IStatusBar, ILabShell, ILSPDocumentConnectionManager, ILSPFeatureManager],
+  activate(app, statusBar, shell, connections, features) {
+    if (!statusBar) {
+      return;
+    }
+    const command = "lsp:show-diagnostics-panel";
+    const button = document.createElement("button");
+    button.type = "button";
+    const icon = document.createElement("span");
+    icon.setAttribute("aria-hidden", "true");
+    Object.assign(icon.style, { display: "inline-flex", width: "14px", height: "14px" });
+    const label = document.createElement("span");
+    label.textContent = "Diagnostics";
+    button.append(icon, label);
+    const symbols = {
+      neutral: '<path d="M5 5h14M5 12h14M5 19h14"/>',
+      error: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
+      warning: '<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3v.01"/>',
+      info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.01"/>',
+      clean: '<path d="m4 12 5 5L20 6"/>',
+    };
+    let iconState;
+    const setIcon = state => {
+      if (state === iconState) {
+        return;
+      }
+      iconState = state;
+      icon.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${symbols[state]}</svg>`;
+      icon.style.color = state === "error" ? "var(--jp-error-color1)"
+        : state === "warning" ? "var(--jp-warn-color1)"
+        : "var(--jp-ui-font-color1)";
+    };
+    setIcon("neutral");
+    button.title = "Show LSP diagnostics panel";
+    button.setAttribute("aria-label", button.title);
+    button.className = "jp-mod-styled jp-mod-accept";
+    Object.assign(button.style, {
+      background: "transparent",
+      color: "var(--jp-ui-font-color1)",
+      border: "none",
+      padding: "0 6px",
+      font: "inherit",
+      cursor: "pointer",
+      height: "100%",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "4px",
+    });
+    const featureId = "@jupyter-lsp/jupyterlab-lsp:diagnostics";
+    let adapter = null;
+    const refresh = () => {
+      button.disabled = !app.commands.hasCommand(command) || !app.commands.isEnabled(command);
+      const feature = features?.features.find(candidate => candidate.id === featureId);
+      if (!feature || !connections || !shell) {
+        return;
+      }
+      // Keep the source document selected while its diagnostics panel has focus.
+      if (shell.currentWidget?.id !== "lsp-diagnostics-panel") {
+        adapter = [...connections.adapters.values()].find(candidate =>
+          candidate.widget === shell.currentWidget && !candidate.isDisposed
+        ) ?? null;
+      }
+      let count = 0;
+      let severity = Infinity;
+      if (adapter && !adapter.isDisposed) {
+        for (const diagnostics of feature.getDiagnosticsDB(adapter).values()) {
+          count += diagnostics.length;
+          for (const entry of diagnostics) {
+            severity = Math.min(severity, entry.diagnostic?.severity ?? 1);
+          }
+        }
+      }
+      setIcon(!adapter || adapter.isDisposed ? "neutral"
+        : count === 0 ? "clean"
+        : severity === 1 ? "error"
+        : severity === 2 ? "warning" : "info");
+      label.textContent = `Diagnostics (${count})`;
+      button.title = `Show LSP diagnostics panel (${count} problems in the active document)`;
+      button.setAttribute("aria-label", button.title);
+    };
+    button.onclick = () => {
+      void app.commands.execute(command).catch(error => {
+        console.error("Could not open diagnostics panel", error);
+      });
+    };
+    refresh();
+    app.commands.commandChanged.connect(refresh);
+    features?.featureRegistered.connect(refresh);
+    shell?.currentChanged.connect(refresh);
+    // The LSP diagnostics database has no change signal. Read the filtered
+    // database periodically so this also works before the panel is opened.
+    const timer = setInterval(refresh, 500);
+    const item = new Widget({ node: button });
+    item.disposed.connect(() => {
+      clearInterval(timer);
+      app.commands.commandChanged.disconnect(refresh);
+      features?.featureRegistered.disconnect(refresh);
+      shell?.currentChanged.disconnect(refresh);
+      button.onclick = null;
+    });
+    statusBar.registerStatusItem(diagnosticsPlugin.id, {
+      item,
+      align: "right",
+      rank: 10,
+    });
+  },
+};
+
+export default [editingPlugin, diagnosticsPlugin];
