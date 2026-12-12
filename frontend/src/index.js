@@ -389,8 +389,12 @@ const diagnosticsPlugin = {
     });
     const featureId = "@jupyter-lsp/jupyterlab-lsp:diagnostics";
     let adapter = null;
+    let renderedCount;
     const refresh = () => {
-      button.disabled = !app.commands.hasCommand(command) || !app.commands.isEnabled(command);
+      const disabled = !app.commands.hasCommand(command) || !app.commands.isEnabled(command);
+      if (button.disabled !== disabled) {
+        button.disabled = disabled;
+      }
       const feature = features?.features.find(candidate => candidate.id === featureId);
       if (!feature || !connections || !shell) {
         return;
@@ -415,9 +419,12 @@ const diagnosticsPlugin = {
         : count === 0 ? "clean"
         : severity === 1 ? "error"
         : severity === 2 ? "warning" : "info");
-      label.textContent = `Diagnostics (${count})`;
-      button.title = `Show LSP diagnostics panel (${count} problems in the active document)`;
-      button.setAttribute("aria-label", button.title);
+      if (count !== renderedCount) {
+        label.textContent = `Diagnostics (${count})`;
+        button.title = `Show LSP diagnostics panel (${count} problems in the active document)`;
+        button.setAttribute("aria-label", button.title);
+        renderedCount = count;
+      }
     };
     button.onclick = () => {
       void app.commands.execute(command).catch(error => {

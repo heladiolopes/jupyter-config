@@ -12,7 +12,7 @@
   "jupyterlab": {
     "extension": true,
     "_build": {
-      "load": "static/remoteEntry.e2ee518cabfdd1e1b3fd.js",
+      "load": "static/remoteEntry.fa5744a90baba297b483.js",
       "extension": "./extension"
     }
   }
