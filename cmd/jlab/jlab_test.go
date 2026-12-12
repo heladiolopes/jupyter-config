@@ -231,6 +231,7 @@ esac
 	asset := filepath.Join(static, "main.test.js")
 	local := filepath.Join(static, "bundle.js")
 	mustWrite(t, local, "bundle", 0o600)
+	testDistribution(t, p, "jupyterlab", p.app("venv", "share", "jupyter", "lab", "static", "main.test.js"))
 	if err := os.Symlink(local, asset); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func testAPI(t *testing.T, meta *session, method, path, payload string) []byte {
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode >= 300 {
+	if err != nil || response.StatusCode >= 300 || (method == http.MethodGet && response.StatusCode != http.StatusOK) {
 		t.Fatalf("%s %s: %v %s\n%s", method, path, err, response.Status, body)
 	}
 	return body

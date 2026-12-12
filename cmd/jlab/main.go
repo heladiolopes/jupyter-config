@@ -294,12 +294,16 @@ func (a app) init(ctx context.Context, from string) error {
 		if err != nil {
 			return err
 		}
+		var blockers []string
 		for _, session := range all {
 			if alive, err := session.alive(); err != nil {
 				return err
 			} else if alive {
-				return fmt.Errorf("stop session %q before syncing the shared JupyterLab environment", session.Name)
+				blockers = append(blockers, fmt.Sprintf("  %s: jlab stop --session %s", session.Name, session.Name))
 			}
+		}
+		if len(blockers) > 0 {
+			return fmt.Errorf("cannot sync the shared JupyterLab environment while sessions are running. Stop these sessions:\n%s\nThen run jlab init again", strings.Join(blockers, "\n"))
 		}
 		if from != "" {
 			if err := withLock(filepath.Join(a.paths.state, "kernel.lock"), func() error {
@@ -314,13 +318,18 @@ func (a app) init(ctx context.Context, from string) error {
 		if _, err := a.paths.bridge(); err != nil {
 			return err
 		}
-		asset, err := a.paths.invalidLabStaticLink()
+		links, err := a.paths.invalidAssetLinks()
 		if err != nil {
 			return fmt.Errorf("check JupyterLab static assets: %w", err)
 		}
+		packages, err := a.paths.assetLinkOwners(links)
+		if err != nil {
+			return err
+		}
 		args := []string{"sync", "--locked", "--link-mode", "copy", "--project", a.paths.config}
-		if asset != "" {
-			args = append(args, "--reinstall-package", "jupyterlab")
+		for _, name := range packages {
+			fmt.Fprintf(a.out, "Repairing static asset links: reinstalling %s in copy mode\n", name)
+			args = append(args, "--reinstall-package", name)
 		}
 		cmd := exec.CommandContext(ctx, uv, args...)
 		cmd.Dir, cmd.Env = a.paths.config, a.paths.uvEnv()
@@ -328,14 +337,12 @@ func (a app) init(ctx context.Context, from string) error {
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("uv sync: %w", err)
 		}
-		if asset != "" {
-			remaining, err := a.paths.invalidLabStaticLink()
-			if err != nil {
-				return fmt.Errorf("verify JupyterLab static assets: %w", err)
-			}
-			if remaining != "" {
-				return fmt.Errorf("JupyterLab static asset %s still has a dangling or out-of-tree symlink after reinstall", remaining)
-			}
+		remaining, err := a.paths.invalidAssetLinks()
+		if err != nil {
+			return fmt.Errorf("verify JupyterLab static assets: %w", err)
+		}
+		if len(remaining) > 0 {
+			return fmt.Errorf("JupyterLab static asset %s still has a dangling or out-of-tree symlink after reinstall", remaining[0])
 		}
 		if err := a.paths.installExtensions(); err != nil {
 			return fmt.Errorf("install Vim editing extension: %w", err)

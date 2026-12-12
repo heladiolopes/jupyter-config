@@ -2,12 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_client.provisioning import KernelProvisionerFactory, LocalProvisioner
 from jupyter_core.paths import jupyter_data_dir, jupyter_path
+from traitlets import default
 from traitlets.config.loader import PyFileConfigLoader
 
 
@@ -55,7 +56,8 @@ def list_kernels(private_data, global_user_data):
 
 def serve(binary, state, name, generation, args):
     from jupyter_server.serverapp import ServerApp
-    from jupyterlab.labapp import LabApp
+    from jupyterlab import labapp
+    from jupyterlab_server.config import get_static_page_config
 
     # Wrap the final command after Jupyter resolves the kernel interpreter.
     # LocalProvisioner still creates the POSIX session and sends interrupts
@@ -76,10 +78,51 @@ def serve(binary, state, name, generation, args):
             # jlab init --from handles legacy configuration explicitly.
             pass
 
-    LabApp.serverapp_class = ManagedServerApp
+        def init_webapp(self):
+            super().init_webapp()
+            # KernelWebsocketHandler uses these legacy millisecond settings,
+            # rather than ServerApp.websocket_ping_timeout (in seconds).
+            settings = self.web_app.settings
+            settings.setdefault("ws_ping_timeout", settings.get("ws_ping_interval", 30000))
+
+    class ManagedLabApp(labapp.LabApp):
+        # ExtensionApp derives the discovery package from this attribute.
+        __module__ = labapp.LabApp.__module__
+
+        @default("extension_manager")
+        def default_extension_manager(self):
+            return "readonly"
+
+        def initialize_handlers(self):
+            super().initialize_handlers()
+            settings = self.serverapp.web_app.settings
+            user_hook = settings.get("page_config_hook")
+
+            def page_config_hook(handler, page_config):
+                extension = "@jupyterlab/extensionmanager-extension"
+                configured = get_static_page_config(logger=self.log, level="all")
+                disabled = configured.get("disabledExtensions", {})
+                # Explicitly enabling the extension or selecting the PyPI
+                # provider restores the UI. User hooks can also override it.
+                explicitly_enabled = (
+                    isinstance(disabled, dict) and disabled.get(extension) is False
+                )
+                if self.extension_manager == "readonly" and not explicitly_enabled:
+                    entries = page_config.setdefault("disabledExtensions", [])
+                    if extension not in entries:
+                        entries.append(extension)
+                if user_hook:
+                    return user_hook(handler, page_config)
+                return page_config
+
+            settings["page_config_hook"] = page_config_hook
+
+    ManagedLabApp.serverapp_class = ManagedServerApp
+    # Jupyter discovers a fresh app through jupyterlab's extension entry point.
+    labapp.LabApp = ManagedLabApp
     # Keep the controller's token authoritative even with a custom config.
     token = os.environ["JUPYTER_TOKEN"]
-    LabApp.launch_instance(argv=[*args, f"--IdentityProvider.token={token}"])
+    ManagedLabApp.launch_instance(argv=[*args, f"--IdentityProvider.token={token}"])
 
 
 class LocalEntryPoint:

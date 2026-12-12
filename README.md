@@ -31,9 +31,11 @@ The import preserves existing destination files and reports conflicts. Keep
 the old checkout if you want to retrieve its workspaces or logs. Run `jlab init`
 again to sync the installed environment after restoring your configuration.
 To upgrade an existing installation, stop its sessions and run `jlab init`
-with the updated binary. Init uses copy mode and reinstalls JupyterLab if it
-finds a broken static asset symlink or one pointing outside the static
-directory. This repairs the associated 403 errors. The Python version is set
+with the updated binary. If sessions are still running, init lists their names
+and the `jlab stop --session NAME` commands to stop them. Init uses copy mode
+and repairs broken or out-of-root asset symlinks in JupyterLab, installed
+extensions, and the application's kernelspecs by reinstalling their owning
+Python packages. This repairs the associated 403 errors. The Python version is set
 in `~/.config/jlab/.python-version`. An existing pin is preserved.
 
 ## Run sessions
@@ -141,6 +143,21 @@ env UV_PROJECT_ENVIRONMENT="$HOME/.local/share/jlab/app/venv" \
 
 Use `uv remove --link-mode copy` with the same environment to remove an
 extension. Start JupyterLab again and reload the browser.
+
+The browser's extension manager is disabled by default; manage extension
+packages with uv. Its API uses a read-only backend without PyPI queries.
+These defaults also apply to existing installations. To restore the browser
+manager with PyPI installation support, add
+`c.LabApp.extension_manager = "pypi"` to your server settings and restart your
+sessions. To show the read-only manager instead, explicitly enable
+`@jupyterlab/extensionmanager-extension` in
+`~/.config/jlab/labconfig/page_config.json`:
+
+```json
+{"disabledExtensions": {"@jupyterlab/extensionmanager-extension": false}}
+```
+
+Merge this setting with any existing page configuration.
 
 ## Vim shortcuts
 
