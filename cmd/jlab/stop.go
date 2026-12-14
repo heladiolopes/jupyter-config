@@ -73,7 +73,7 @@ func (a app) stopLocked(name, expectedGeneration string, force bool) (bool, erro
 		current.Phase = stopped
 		current.Server = processSession{}
 		current.Kernels = nil
-		current.Token, current.Generation, current.Runtime = "", "", ""
+		current.Generation, current.Runtime = "", ""
 		return a.store.write(current)
 	})
 	return active, err

@@ -291,7 +291,7 @@ func TestStopIgnoresReusedPID(t *testing.T) {
 	process.Stamp += "-other-process"
 	project := t.TempDir()
 	meta := &session{
-		Name: "stale", Root: project, Port: 8888, Phase: running, Generation: "previous",
+		Name: "stale", Root: project, Port: 8888, Phase: running, Generation: "previous", Token: "saved",
 		Server: processSession{Leader: process},
 	}
 	if err := store.write(meta); err != nil {
@@ -300,6 +300,8 @@ func TestStopIgnoresReusedPID(t *testing.T) {
 	testCLI(t, project, true, "stop", "--force", "--session", "stale")
 	if current, err := store.read("stale"); err != nil || current.Phase != stopped {
 		t.Fatalf("stale metadata not cleared: %+v, %v", current, err)
+	} else if current.Token != "saved" || current.Generation != "" || current.Runtime != "" {
+		t.Fatal("stop must preserve the token while clearing runtime state")
 	}
 }
 
@@ -459,6 +461,11 @@ func TestJupyterSessions(t *testing.T) {
 	}
 
 	firstMeta := readSession(t, store, "reports")
+	originalToken := firstMeta.Token
+	if originalToken == "" || !strings.Contains(left.String(), "token="+originalToken) ||
+		!strings.Contains(right.String(), "token="+originalToken) {
+		t.Fatal("concurrent starts did not use the same saved token")
+	}
 	lab := testAPI(t, firstMeta, "GET", "/lab", "")
 	bundle := regexp.MustCompile(`/static/lab/main\.[^"'\s?]+\.js`).Find(lab)
 	if len(bundle) == 0 {
@@ -471,6 +478,9 @@ func TestJupyterSessions(t *testing.T) {
 	testCLI(t, second, false, "start")
 	testCLI(t, second, true, "start", "--session", "analysis")
 	secondMeta := readSession(t, store, "analysis")
+	if secondMeta.Token == "" || secondMeta.Token == originalToken {
+		t.Fatal("separate sessions must have different nonempty tokens")
+	}
 	if firstMeta.Port == secondMeta.Port {
 		t.Fatalf("two sessions share port %d", firstMeta.Port)
 	}
@@ -509,11 +519,35 @@ func TestJupyterSessions(t *testing.T) {
 	if alive, err := busy.alive(); err != nil || alive {
 		t.Fatalf("busy kernel survived shutdown: %v, %v", alive, err)
 	}
+	if current := readSession(t, store, "reports"); current.Token != originalToken {
+		t.Fatal("stop discarded the saved token")
+	}
+	if info, err := os.Stat(filepath.Join(store.dir("reports"), "session.json")); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm() != 0o600 || !isPrivateDir(store.dir("reports")) {
+		t.Fatal("session metadata must remain private")
+	}
+	testCLI(t, alias, true, "start", "--port", strconv.Itoa(firstMeta.Port))
+	firstMeta = readSession(t, store, "reports")
+	if firstMeta.Token != originalToken || firstMeta.Generation == busy.Generation {
+		t.Fatal("stop/start must preserve the token and refresh the generation")
+	}
+	testAPI(t, firstMeta, "GET", "/api/status", "")
 
 	workspaces := filepath.Join(store.dir("reports"), "workspaces", "sentinel")
 	mustWrite(t, workspaces, "saved", 0o600)
-	testCLI(t, first, true, "restart")
+	listener, err = net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartPort := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	previousGeneration := firstMeta.Generation
+	testCLI(t, first, true, "restart", "--port", strconv.Itoa(restartPort))
 	firstMeta = readSession(t, store, "reports")
+	if firstMeta.Token != originalToken || firstMeta.Generation == previousGeneration || firstMeta.Port != restartPort {
+		t.Fatal("restart with a new port must preserve the token and refresh the generation")
+	}
 	if mustRead(t, workspaces) != "saved" {
 		t.Fatal("workspace did not survive restart")
 	}
@@ -532,6 +566,29 @@ func TestJupyterSessions(t *testing.T) {
 	testCLI(t, first, true, "stop")
 	if alive, err := busy.alive(); err != nil || alive {
 		t.Fatalf("stalled processes survived shutdown: %v, %v", alive, err)
+	}
+	if current := readSession(t, store, "reports"); current.Token != originalToken {
+		t.Fatal("escalated shutdown discarded the saved token")
+	}
+	rotatedPort, err := availablePort(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testCLI(t, first, true, "restart", "--root", t.TempDir(), "--port", strconv.Itoa(rotatedPort))
+	rotated := readSession(t, store, "reports")
+	if rotated.Token == "" || rotated.Token == originalToken {
+		t.Fatal("changing the project root must rotate the token")
+	}
+	testAPI(t, rotated, "GET", "/api/status", "")
+	oldCredential := *rotated
+	oldCredential.Token = originalToken
+	response, err := oldCredential.request(context.Background(), "GET", "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		t.Fatal("the previous project's token still authenticates")
 	}
 	testCLI(t, second, true, "status")
 
@@ -554,6 +611,26 @@ func TestJupyterSessions(t *testing.T) {
 	if alive, err := orphan.alive(); err != nil || alive {
 		t.Fatalf("orphaned processes survived shutdown: %v, %v", alive, err)
 	}
+	if current := readSession(t, store, "analysis"); current.Token != orphan.Token {
+		t.Fatal("forced shutdown discarded the saved token")
+	}
+	testCLI(t, second, true, "start")
+	beforeCrash := readSession(t, store, "analysis")
+	if beforeCrash.Token != orphan.Token {
+		t.Fatal("start after forced shutdown changed the token")
+	}
+	if err := unix.Kill(beforeCrash.Server.Child.PID, unix.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := waitGone(beforeCrash, killWait); err != nil || !gone {
+		t.Fatalf("crashed server did not exit: %v", err)
+	}
+	testCLI(t, second, true, "start")
+	afterCrash := readSession(t, store, "analysis")
+	if afterCrash.Token != beforeCrash.Token || afterCrash.Generation == beforeCrash.Generation {
+		t.Fatal("crash recovery must preserve the token and refresh the generation")
+	}
+	testAPI(t, afterCrash, "GET", "/api/status", "")
 
 	configFile := filepath.Join(p.config, "jupyter_server_config.py")
 	config := mustRead(t, configFile)
@@ -565,10 +642,12 @@ func TestJupyterSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
+	var pendingToken string
 	for {
 		if meta, err := store.read("slow-start"); err != nil {
 			t.Fatal(err)
 		} else if meta != nil && meta.Server.Child.PID != 0 {
+			pendingToken = meta.Token
 			break
 		}
 		if time.Now().After(deadline) {
@@ -580,5 +659,14 @@ func TestJupyterSessions(t *testing.T) {
 	if err := pending.Wait(); err == nil ||
 		!strings.Contains(pendingOutput.String(), "startup canceled") {
 		t.Fatalf("startup was not canceled: %v\n%s", err, pendingOutput.String())
+	}
+	failed := readSession(t, store, "slow-start")
+	if failed.Token == "" || failed.Token != pendingToken || failed.Phase != stopped {
+		t.Fatal("canceled startup must retain its saved token")
+	}
+	mustWrite(t, configFile, config, 0o600)
+	testCLI(t, slow, true, "start")
+	if recovered := readSession(t, store, "slow-start"); recovered.Token != failed.Token {
+		t.Fatal("startup recovery did not reuse the saved token")
 	}
 }

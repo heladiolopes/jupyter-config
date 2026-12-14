@@ -56,6 +56,15 @@ Use `--port` to request a specific port, or `--root` to choose a project
 directory. `restart` reuses the previous root and port unless you override
 them.
 
+Each named session keeps its authentication token across stops and restarts
+for the same project. Restarting it with a different project root generates
+a new token. The token is saved in
+`~/.local/state/jlab/sessions/<name>/session.json` (or under `XDG_STATE_HOME`
+when set), readable and writable only by your user. To rotate it manually,
+stop the session and remove the `token` field from that file before starting
+again. A stable token does not guarantee the same port: use `--port` with
+`start` or reuse the previous port with `restart` to keep a bookmarked URL.
+
 By default, commands select the session for your current directory. New
 sessions use the directory basename as their name. Each project can have one
 running session. Use `--session NAME` to start with a custom name or to

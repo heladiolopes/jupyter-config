@@ -99,6 +99,18 @@ func (s sessionStore) write(meta *session) error {
 	return writeFile(filepath.Join(dir, "session.json"), append(data, '\n'), true)
 }
 
+// token is called under the lifecycle lock before replacing session metadata.
+func (s sessionStore) token(name, root string) (string, error) {
+	previous, err := s.read(name)
+	if err != nil {
+		return "", err
+	}
+	if previous != nil && previous.Token != "" && sameRoot(previous.Root, root) {
+		return previous.Token, nil
+	}
+	return newSecret(32)
+}
+
 func (s sessionStore) all() ([]*session, error) {
 	entries, err := os.ReadDir(filepath.Join(s.root, "sessions"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -426,7 +438,7 @@ func (a app) launch(name, root string, port int) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	token, err := newSecret(32)
+	token, err := a.store.token(name, root)
 	if err != nil {
 		return nil, err
 	}
