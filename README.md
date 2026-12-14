@@ -159,6 +159,40 @@ sessions. To show the read-only manager instead, explicitly enable
 
 Merge this setting with any existing page configuration.
 
+## GUI hints
+
+Press `G` to label visible controls, then type a label to activate its
+target. Try opening a notebook in the file browser, selecting a cell, and
+activating the Run button. Use `G` again after opening a menu to label
+its items. Each closable tab has a separate hint just left of its × button.
+In a dialog, hints stay inside the dialog.
+
+Use `Shift-G` to move focus without activating a control. Only focusable
+targets get labels in this mode. Labels use `asdfghjkl` and narrow as you type.
+`Backspace` undoes a letter and `Esc` cancels. Scrolling, resizing, clicking,
+leaving the window, or typing an unmatched key also cancels.
+
+The default keys leave typing and Vim motions available in editors, terminals,
+and form fields. In a notebook, switch to command mode to use hints.
+You can also search for **GUI Hints** in the command
+palette or remap `jlab-gui-hints:activate` and `jlab-gui-hints:focus` in
+**Settings → Settings Editor → Keyboard Shortcuts**.
+
+The standalone `jlab-gui-hints` extension works with Vim enabled or disabled.
+It covers JupyterLab menus, tabs, sidebars, toolbar buttons, file entries,
+notebook cells, inputs, and standard links and buttons in rendered outputs.
+Hints cannot reach inside embedded frames or canvas drawings.
+
+Stop running sessions, run `jlab init` with the updated binary, then start
+JupyterLab again. To rebuild and test the bundled extension from source before
+building the Go binary, run
+
+```sh
+npm ci --prefix frontend-gui-hints
+npm test --prefix frontend-gui-hints
+npm run --prefix frontend-gui-hints build
+```
+
 ## Vim shortcuts
 
 | Keys | Action |

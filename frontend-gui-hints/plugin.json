@@ -1,0 +1,10 @@
+{
+  "title": "GUI Hints",
+  "description": "Use keyboard hints to navigate visible controls.",
+  "type": "object",
+  "additionalProperties": false,
+  "jupyter.lab.shortcuts": [
+    { "command": "jlab-gui-hints:activate", "keys": ["G"], "selector": "body:not(:has(input:focus-within)):not(:has(textarea:focus-within)):not(:has(select:focus-within)):not(:has([contenteditable]:focus-within)):not(:has([role=textbox]:focus-within)):not(:has(jp-text-field:focus-within)):not(:has(.cm-editor:focus-within)):not(:has(.jp-Terminal:focus-within))" },
+    { "command": "jlab-gui-hints:focus", "keys": ["Shift G"], "selector": "body:not(:has(input:focus-within)):not(:has(textarea:focus-within)):not(:has(select:focus-within)):not(:has([contenteditable]:focus-within)):not(:has([role=textbox]:focus-within)):not(:has(jp-text-field:focus-within)):not(:has(.cm-editor:focus-within)):not(:has(.jp-Terminal:focus-within))" }
+  ]
+}

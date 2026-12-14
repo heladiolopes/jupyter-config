@@ -1,0 +1,13 @@
+{
+  "name": "jlab-gui-hints",
+  "version": "0.1.0",
+  "description": "Keyboard hints for JupyterLab controls",
+  "jupyterlab": {
+    "extension": true,
+    "schemaDir": "schemas",
+    "_build": {
+      "load": "static/remoteEntry.f74d425015460093b0ff.js",
+      "extension": "./extension"
+    }
+  }
+}

@@ -8,7 +8,7 @@ import "embed"
 //go:embed .python-version pyproject.toml uv.lock _defaults
 var Files embed.FS
 
-// Extensions contains the prebuilt JupyterLab frontend bundle.
+// Extensions contains the prebuilt JupyterLab frontend bundles.
 //
 //go:embed _extensions
 var Extensions embed.FS

@@ -345,7 +345,7 @@ func (a app) init(ctx context.Context, from string) error {
 			return fmt.Errorf("JupyterLab static asset %s still has a dangling or out-of-tree symlink after reinstall", remaining[0])
 		}
 		if err := a.paths.installExtensions(); err != nil {
-			return fmt.Errorf("install Vim editing extension: %w", err)
+			return fmt.Errorf("install bundled extensions: %w", err)
 		}
 		fmt.Fprintf(a.out, "JupyterLab ready. Configuration at %s\n", a.paths.config)
 		return nil

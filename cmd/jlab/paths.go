@@ -178,7 +178,15 @@ func (p paths) seed() error {
 }
 
 func (p paths) installExtensions() error {
-	const name = "jlab-vim-editing"
+	for _, name := range []string{"jlab-vim-editing", "jlab-gui-hints"} {
+		if err := p.installExtension(name); err != nil {
+			return fmt.Errorf("install %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (p paths) installExtension(name string) error {
 	directory := p.jupyter("labextensions")
 	if err := privateDir(directory); err != nil {
 		return err

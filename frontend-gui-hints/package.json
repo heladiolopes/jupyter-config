@@ -1,0 +1,14 @@
+{
+  "name": "jlab-gui-hints",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Keyboard hints for JupyterLab controls",
+  "type": "module",
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "webpack": "^5.100.0"
+  }
+}
