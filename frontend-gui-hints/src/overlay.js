@@ -44,3 +44,38 @@ export function overlay(targets) {
     remove: () => layer.remove(),
   };
 }
+
+export function reference(bindings, index, actions, modal = false) {
+  const layer = document.createElement(modal ? "dialog" : "div");
+  layer.className = "jlab-navigation";
+  layer.style.cssText = `position:fixed;z-index:2147483647;bottom:20px;right:20px;
+    padding:16px;background:var(--jp-layout-color1);color:var(--jp-ui-font-color1);
+    font:14px/1.6 var(--jp-ui-font-family);box-shadow:0 4px 20px #0005;
+    max-height:75vh;overflow:auto;border:1px solid var(--jp-border-color1);border-radius:6px`;
+  if (modal) {
+    const close = document.createElement("button");
+    close.textContent = "Close (Esc)";
+    close.onclick = () => layer.close();
+    layer.append(close);
+    layer.onclose = () => layer.remove();
+  } else layer.style.pointerEvents = "none";
+  let group;
+  for (const { name, strokes, explorer } of bindings) {
+    if (modal && group !== explorer) {
+      group = explorer;
+      const header = document.createElement("strong");
+      header.style.display = "block";
+      header.textContent = group ? "File explorer" : "GUI navigation";
+      layer.append(header);
+    }
+    const row = document.createElement("div");
+    const key = document.createElement("kbd");
+    key.style.cssText = "display:inline-block;min-width:9em;font-weight:bold";
+    key.textContent = strokes.slice(index).join(" ");
+    row.append(key, actions[name][0]);
+    layer.append(row);
+  }
+  (document.querySelector("dialog:modal") || document.body).append(layer);
+  if (modal) layer.showModal();
+  return layer;
+}

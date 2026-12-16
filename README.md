@@ -170,36 +170,83 @@ Merge this setting with any existing page configuration.
 
 ## GUI hints
 
-Press `G` to label visible controls, then type a label to activate its
-target. Try opening a notebook in the file browser, selecting a cell, and
-activating the Run button. Use `G` again after opening a menu to label
-its items. Each closable tab has a separate hint just left of its × button.
-In a dialog, hints stay inside the dialog.
+Use the standalone `jlab-gui-hints` extension with Vim enabled or disabled.
+Press and release `Space` (the leader), then type the next key. Uppercase
+letters mean Shift. Pause for 300 ms to see available continuations.
+`Esc`, an unmatched key, a focus change, or a 1.5-second pause cancels a
+pending sequence. Press `Space ?` for the current shortcuts or search for
+**GUI Hints** in the command palette.
 
-Use `Shift-G` to move focus without activating a control. Only focusable
-targets get labels in this mode. Labels use `asdfghjkl` and narrow as you type.
-`Backspace` undoes a letter and `Esc` cancels. Scrolling, resizing, clicking,
-leaving the window, or typing an unmatched key also cancels.
+These keys work in the GUI and in notebook command mode. Editors (including
+Vim Normal, Visual and Insert modes), terminals, filters, rename inputs and
+other text fields keep their own bindings. In menus and dialogs only the hint
+sequences are active, and hints stay inside the menu or dialog.
 
-The default keys leave typing and Vim motions available in editors, terminals,
-and form fields. In a notebook, switch to command mode to use hints.
-You can also search for **GUI Hints** in the command
-palette or remap `jlab-gui-hints:activate` and `jlab-gui-hints:focus` in
-**Settings → Settings Editor → Keyboard Shortcuts**.
+| Keys | Action |
+| --- | --- |
+| `Space f` / `Space F` | Label controls to activate / focus only |
+| `Space e` / `Space i` | Focus the file explorer / editor or active notebook cell in edit mode |
+| `Space p` / `Space o` | Open the command palette / path dialog |
+| `gt` / `gT` | Next / previous tab |
+| `Space wh` / `wj` / `wk` / `wl` | After Space, focus the panel left / below / above / right |
+| `Space ww` / `Space wp` | Cycle tab bars / return to the previous main widget |
+| `Space wv` / `Space ws` | Split the active tab right / below (requires multiple tabs in that panel) |
+| `Space wq` | Close the active tab with JupyterLab's usual save prompt |
 
-The standalone `jlab-gui-hints` extension works with Vim enabled or disabled.
-It covers JupyterLab menus, tabs, sidebars, toolbar buttons, file entries,
-notebook cells, inputs, and standard links and buttons in rendered outputs.
-Hints cannot reach inside embedded frames or canvas drawings.
+Type a hint label using `asdfghjkl`. `Backspace` undoes a letter. `Esc`,
+scrolling, resizing, clicking, leaving the window or an unmatched key cancels.
+Try labeling the file browser path to jump home, open a parent or collapsed
+segment, or edit the path. Each closable tab has a separate label beside its
+× button. Focus-only hints appear only on focusable targets. Hints cannot
+reach inside embedded frames or canvas drawings.
 
-Stop running sessions, run `jlab init` with the updated binary, then start
-JupyterLab again. To rebuild and test the bundled extension from source before
-building the Go binary, run
+### File explorer
+
+These shortcuts apply while the directory listing has focus.
+
+| Keys | Action |
+| --- | --- |
+| `j` / `k` | Next / previous entry |
+| `h` / `l` or `Enter` | Go to parent / open selection |
+| `gg` / `G` | First / last entry |
+| `Ctrl-d` / `Ctrl-u` | Half page down / up |
+| `/` / `.` | Focus the filter / toggle hidden files |
+| `r` | Rename selection |
+| `a` / `A` | Create file / directory |
+| `Esc` | Return to the main panel |
+
+### Configure and install
+
+In **Settings → Settings Editor → GUI Hints**, use the JSON editor to
+change the leader or replace an action's sequences. For example, these
+settings assign the explorer to `, b` and disable the rename shortcut.
+
+```json
+{
+  "leader": ",",
+  "shortcuts": {
+    "explorer": ["<leader> b"],
+    "rename": []
+  }
+}
+```
+
+Use `Space` or one printable character other than `g` or `G` for the leader.
+Separate keystrokes with spaces, as in `"<leader> w h"` or `"g T"`.
+The [default mappings](frontend-gui-hints/src/keys.js) list the action names
+in priority order. Avoid duplicate sequences or sequences that are prefixes
+of others. The first mapping wins. The leader followed by `f` or `F` is
+reserved for `jlab-gui-hints:activate` or `jlab-gui-hints:focus`.
+
+The built extension ships in the Go binary. To rebuild from source, stop
+running sessions before the final initialization step, then restart JupyterLab.
 
 ```sh
 npm ci --prefix frontend-gui-hints
 npm test --prefix frontend-gui-hints
 npm run --prefix frontend-gui-hints build
+go install ./cmd/jlab
+jlab init
 ```
 
 ## Vim shortcuts

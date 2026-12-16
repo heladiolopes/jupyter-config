@@ -1,0 +1,95 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+async function keyboard(settings) {
+  const { sequenceHandler, bindings } = await import("../src/keys.js");
+  const keys = bindings(settings);
+  const actions = [], layers = [];
+  const handler = sequenceHandler(() => keys, name => actions.push(name), (items, index) => {
+    layers.push(items.map(b => b.strokes[index]));
+    return { remove: () => layers.pop() };
+  });
+  function press(...keys) {
+    for (const key of keys) handler.keydown({
+      ...(typeof key === "string" ? { key } : key),
+      preventDefault() {}, stopImmediatePropagation() {},
+    });
+  }
+  return { press, actions, layers, cancel: handler.cancel };
+}
+
+test("hint prefixes, repeat, explorer and tab sequences", async () => {
+  const { press, actions } = await keyboard();
+  press("g", { key: "g", repeat: true }, "Escape", "G");
+  press("g", "g", "g", "t", "g", "T", " ", "f", " ", "F", " ", "w", "h");
+  assert.deepEqual(actions, ["last", "first", "nextTab", "previousTab", "activate", "focus", "left"]);
+});
+
+test("settings reserve hints and allow replacement or removal", async () => {
+  const { press, actions } = await keyboard({ leader: ",", shortcuts: {
+    explorer: ["<leader> f", "<leader> b"], next: [], activate: ["G"],
+  } });
+  press(" ", "f", "j", ",", "e", ",", "b", ",", "f", "G");
+  assert.deepEqual(actions, ["explorer", "activate", "last"]);
+});
+
+test("discovery delay, timeout, cancellation and invalid input", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { press, layers, actions, cancel } = await keyboard();
+  press(" ", "x", "f", " ", "Escape", "f", " ");
+  cancel();
+  press("f", " ");
+  t.mock.timers.tick(299);
+  assert.equal(layers.length, 0);
+  t.mock.timers.tick(1);
+  assert.ok(layers[0].includes("w"));
+  t.mock.timers.tick(1200);
+  assert.equal(layers.length, 0);
+  press("f");
+  assert.deepEqual(actions, []);
+});
+
+test("directional focus prefers adjacent overlapping panels and ignores hidden widgets", async () => {
+  const { neighbor } = await import("../src/navigation.js");
+  function panel(left, top, isVisible = true) {
+    return { isVisible, node: { isConnected: true, getBoundingClientRect: () =>
+      ({ left, top, right: left + 100, bottom: top + 100 }) } };
+  }
+  const current = panel(0, 0), right = panel(110, 0), below = panel(0, 110);
+  const layout = [current, panel(101, 101), panel(100, 0, false), right, below];
+  assert.equal(neighbor(current, layout, "right"), right);
+  assert.equal(neighbor(current, layout, "down"), below);
+  assert.equal(neighbor(below, layout, "up"), current);
+  assert.equal(neighbor(right, layout, "left"), current);
+  assert.equal(neighbor(current, layout, "up"), undefined);
+});
+
+test("holding a motion repeats without repeating file creation", async () => {
+  const { press, actions } = await keyboard();
+  press("j", { key: "j", repeat: true }, "a", { key: "a", repeat: true });
+  assert.deepEqual(actions, ["next", "next", "file"]);
+});
+
+test("half pages stop at the edge and empty directories have no motions", async () => {
+  const { move } = await import("../src/navigation.js");
+  const items = Array.from({ length: 7 }, (_, path) => ({ path }));
+  let index = 1;
+  const browser = {
+    listing: {
+      sortedItems: () => items.values(),
+      contentNode: { clientHeight: 160, querySelector: () => ({ offsetHeight: 20 }) },
+    },
+    selectedItems: () => [items[index]],
+    selectNext: () => index++,
+    selectPrevious: () => index--,
+  };
+  move(browser, "pageDown");
+  assert.equal(index, 5);
+  move(browser, "pageDown");
+  assert.equal(index, 6);
+  move(browser, "pageUp");
+  assert.equal(index, 2);
+  items.length = 0;
+  for (const key of ["next", "previousEntry", "first", "last", "pageDown"]) move(browser, key);
+  assert.equal(index, 2);
+});

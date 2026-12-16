@@ -2,13 +2,15 @@
 const tabClose = ".lm-TabBar-tab.lm-mod-closable .lm-TabBar-tabCloseIcon";
 const widgets = tabClose + ",.lm-TabBar-tab,.lm-MenuBar-item,.lm-Menu-item,.jp-DirListing-item";
 const controls = [
+  ".jp-BreadCrumbs-home", ".jp-BreadCrumbs-preferred", ".jp-BreadCrumbs-item",
+  ".jp-BreadCrumbs-ellipsis", ".jp-BreadCrumbs:not(.jp-mod-editMode)",
   "a[href]", "button", "input", "select", "textarea", "summary",
   '[role="button"]', '[role="checkbox"]', '[role="switch"]', '[role="tab"]',
   '[role="menuitem"]', '[role="link"]', "jp-button",
 ].join(",");
 const disabled = ':disabled,[aria-disabled="true"],[aria-hidden="true"],[inert],.lm-mod-disabled,.lm-mod-hidden';
 
-function scope() {
+export function scope() {
   return [...document.querySelectorAll('.lm-Menu:not(.lm-mod-hidden),dialog[open],[aria-modal="true"],.jp-Dialog')]
     .filter(node => node.getClientRects().length).at(-1) || document.body;
 }
@@ -38,6 +40,10 @@ export function discover(focusOnly, notebooks) {
     if (focusOnly && !node.matches("a[href],button,input,select,textarea,summary,[tabindex],jp-button")) continue;
     const rect = visibleRect(node);
     if (!rect) continue;
+    if (node.matches(".jp-BreadCrumbs:not(.jp-mod-editMode)")) {
+      // Keep the editable area label clear of the home and path labels.
+      rect.left = Math.max(rect.left, node.getBoundingClientRect().right - 20);
+    }
     let activate = () => node.click();
     if (focusOnly || node.matches("textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit])")) {
       activate = () => node.focus();
