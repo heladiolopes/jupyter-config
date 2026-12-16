@@ -96,8 +96,11 @@ export function reference(bindings, index, actions, modal = false) {
     const row = add("div", "", "display:flex;align-items:center;gap:14px;margin:6px 0;overflow-wrap:anywhere");
     add("kbd", key, `min-width:${modal ? "7em" : "1.4em"};padding:2px 5px;text-align:center;
       background:var(--jlab-hint-key,#fde047);color:var(--jlab-hint-ink,#101729);border-radius:4px;font:bold 14px/19px var(--jp-code-font-family,monospace)`, row);
-    if (names) add("strong", names.every(n => windows.has(n)) ? "+ Windows" : "+ More", "color:var(--jlab-hint-group,#d8b4fe)", row);
-    else add("span", actions[name][0], "color:var(--jlab-hint-text,white)", row);
+    if (names) {
+      const label = names.every(n => windows.has(n)) ? "Windows"
+        : names.every(n => n === "format") ? "Code" : "More";
+      add("strong", "+ " + label, "color:var(--jlab-hint-group,#d8b4fe)", row);
+    } else add("span", actions[name][0], "color:var(--jlab-hint-text,white)", row);
   }
   (document.querySelector("dialog:modal") || document.body).append(layer);
   if (modal) layer.showModal();

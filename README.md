@@ -197,7 +197,7 @@ changes. Users installing the binary don't need Node.js.
 Use the standalone `jlab-gui-hints` extension with Vim enabled or disabled.
 Press and release `Space` (the leader), then type the next key. Uppercase
 letters mean Shift. Pause for 300 ms to see available continuations in
-which-key. Press `w` to expand the window commands. Each valid prefix
+which-key. Press `c` for code commands or `w` for window commands. Each valid prefix
 restarts the five-second timeout. Press `Esc`, type an unmatched key,
 click or change focus to cancel. Press `Space ?` for the shortcut reference
 or search for **GUI Hints** in the command palette.
@@ -223,6 +223,8 @@ mode, `Explorer`, `Terminal` or `GUI`.
 | --- | --- |
 | `Space f` / `Space F` | Label controls to activate / focus only |
 | `Space e` / `Space i` | Focus the file explorer / editor or active notebook cell in edit mode |
+| `Esc` | From GUI controls or the explorer, return to the file editor or notebook in Command mode |
+| `Space c f` | Format the current Python file or Python code cells |
 | `Space p` / `Space o` | Open the command palette / path dialog |
 | `gt` / `gT` | Next / previous tab |
 | `Space wh` / `wj` / `wk` / `wl` | After Space, focus the panel left / below / above / right |
@@ -237,6 +239,17 @@ segment, or edit the path. Each closable tab has a separate label beside its
 × button. Focus-only hints appear only on focusable targets. Hints cannot
 reach inside embedded frames or canvas drawings.
 
+From a toolbar, tab, sidebar or empty workspace, `Esc` focuses the current
+document or the most recently used open editor. Use `Space i` to edit the
+active notebook cell directly. Remap these actions with `return` and `editor`.
+
+`Space c f` (the `format` action) uses JupyterLab Code Formatter. In notebook
+Command mode it formats active or selected code cells. In Vim Normal mode
+it formats only the active cell or the entire current Python file. The
+bundled Python settings run Ruff fixes (import sorting by default) followed
+by Ruff formatting. The shortcut leaves saving to you. The existing notebook
+`F` shortcut is unchanged.
+
 ### File explorer
 
 These shortcuts apply while the directory listing has focus.
@@ -250,7 +263,6 @@ These shortcuts apply while the directory listing has focus.
 | `/` / `.` | Focus the filter / toggle hidden files |
 | `r` | Rename selection |
 | `a` / `A` | Create file / directory |
-| `Esc` | Return to the main panel |
 
 ### Configure and install
 

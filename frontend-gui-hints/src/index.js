@@ -4,6 +4,7 @@ import { INotebookTracker } from "@jupyterlab/notebook";
 import { ISettingRegistry } from "@jupyterlab/settingregistry";
 import { IStatusBar } from "@jupyterlab/statusbar";
 import { startSession } from "./controller.js";
+import { formatAction } from "./format.js";
 import { bindings, sequenceHandler } from "./keys.js";
 import { modeIndicator, vimState } from "./mode.js";
 import { navigation } from "./navigation.js";
@@ -31,6 +32,7 @@ export default {
     }
     const actions = {
       ...navigation(app, browser, notebooks),
+      format: formatAction(app, notebooks),
       activate: ["Show Hints to Activate", () => hints(false)],
       focus: ["Show Hints to Focus", () => hints(true)],
       help: ["Show shortcuts", () => { reference(keys.filter(enabled), 0, actions, true); }],
@@ -48,7 +50,12 @@ export default {
       if (target.closest?.(typing) || target.isContentEditable) return [];
       const scoped = scope() !== document.body;
       const explorer = browser.listing.node.contains(target);
-      return keys.filter(b => scoped ? b.hint : !b.explorer || explorer);
+      const inNotebook = target.closest?.(".jp-Notebook");
+      return keys.filter(b => {
+        if (scoped) return b.hint;
+        if (b.name === "return") return !inNotebook && b.strokes[0] === key && enabled(b);
+        return !b.explorer || explorer;
+      });
     }, name => {
       const command = commandId(name);
       if (app.commands.isEnabled(command)) void app.commands.execute(command);

@@ -47,27 +47,38 @@ export function navigation(app, browser, notebooks) {
   const live = widget => widget && !widget.isDisposed && widget.node.isConnected && main().includes(widget);
   const editor = widget => notebooks?.has(widget) || widget?.content?.editor;
   let previous;
-  let lastEditor = shell.currentWidget && editor(shell.currentWidget) ? shell.currentWidget : null;
+  // Keep recency even when the newest document closes on a non-editor tab.
+  const recent = new Set();
+  function remember(widget) {
+    if (!widget || !editor(widget)) return;
+    if (!recent.delete(widget)) widget.disposed.connect(() => recent.delete(widget));
+    recent.add(widget);
+  }
+  remember(shell.currentWidget);
   shell.currentChanged.connect((_, { oldValue, newValue }) => {
     if (oldValue !== newValue && live(oldValue)) previous = oldValue;
-    if (newValue && editor(newValue)) lastEditor = newValue;
+    remember(newValue);
   });
   function focus(widget) {
     if (live(widget)) shell.activateById(widget.id);
   }
   function editTarget() {
-    const widget = shell.currentWidget;
-    return widget && editor(widget) ? widget : lastEditor;
+    const current = shell.currentWidget;
+    if (current && editor(current) && live(current)) return current;
+    return [...recent].reverse().find(live) ?? main().find(editor);
   }
-  function edit() {
+  function restore(mode) {
     const target = editTarget();
-    if (!live(target)) return;
+    if (!target) return;
     focus(target);
     if (notebooks?.has(target)) {
-      target.content.mode = "edit";
-      target.content.activeCell?.editor?.focus();
+      const notebook = target.content;
+      notebook.mode = mode;
+      if (mode === "edit") notebook.activeCell?.editor?.focus();
+      else (notebook.activeCell?.node ?? notebook.node).focus({ preventScroll: true });
     } else target.content.editor.focus();
   }
+  const canRestore = () => !!editTarget();
   const native = (label, command) => [label, () => commands.execute(command),
     () => commands.isEnabled(command)];
   const direction = (side, label) => {
@@ -93,7 +104,8 @@ export function navigation(app, browser, notebooks) {
         selected.scrollIntoView({ block: "nearest" });
       } else browser.listing.activate();
     }],
-    editor: ["Focus editor", edit, () => !!live(editTarget())],
+    editor: ["Focus editor", () => restore("edit"), canRestore],
+    return: ["Return to editor or notebook command mode", () => restore("command"), canRestore],
     palette: native("Open command palette", "apputils:activate-command-palette"),
     path: native("Open path", "filebrowser:open-path"),
     nextTab: native("Next tab", "application:activate-next-tab"),
@@ -118,6 +130,5 @@ export function navigation(app, browser, notebooks) {
     rename: native("Rename entry", "filebrowser:rename"),
     file: native("Create file", "filebrowser:create-new-file"),
     directory: native("Create directory", "filebrowser:create-new-directory"),
-    return: ["Return from explorer", () => focus(shell.currentWidget)],
   };
 }

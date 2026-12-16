@@ -1,6 +1,7 @@
 export const defaults = {
   activate: ["<leader> f"], focus: ["<leader> F"],
   explorer: ["<leader> e"], editor: ["<leader> i"],
+  return: ["Escape"], format: ["<leader> c f"],
   palette: ["<leader> p"], path: ["<leader> o"], help: ["<leader> ?"],
   nextTab: ["g t"], previousTab: ["g T"],
   left: ["<leader> w h"], down: ["<leader> w j"],
@@ -13,7 +14,6 @@ export const listing = {
   next: ["j"], previousEntry: ["k"], parent: ["h"], open: ["l", "Enter"],
   first: ["g g"], last: ["G"], pageDown: ["Ctrl-d"], pageUp: ["Ctrl-u"],
   filter: ["/"], hidden: ["."], rename: ["r"], file: ["a"], directory: ["A"],
-  return: ["Escape"],
 };
 
 const repeatable = new Set(["next", "previousEntry", "pageDown", "pageUp"]);

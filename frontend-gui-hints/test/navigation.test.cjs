@@ -117,3 +117,47 @@ test("continuations group configured prefixes and expand one key at a time", asy
   assert.deepEqual(continuations(keys, 1), [{ key: "x", names: ["left", "right"] }]);
   assert.deepEqual(continuations(keys, 2), [{ key: "h", name: "left" }, { key: "l", name: "right" }]);
 });
+
+test("GUI return, cancellation and code formatting respect mappings", async () => {
+  const defaults = await keyboard();
+  defaults.press("Escape", " ", "c", "Escape", " ", "c", "f");
+  assert.deepEqual(defaults.actions, ["return", "format"]);
+  const custom = await keyboard({ leader: ",", shortcuts: {
+    return: ["Ctrl-r"], format: ["<leader> ="],
+  } });
+  custom.press("Escape", { key: "r", ctrlKey: true }, ",", "c", "f", ",", "=");
+  assert.deepEqual(custom.actions, ["return", "format"]);
+});
+
+test("restore targets the most recent open editor and distinguishes command from edit", async () => {
+  const { navigation } = await import("../src/navigation.js");
+  const focused = [];
+  function panel(id) {
+    return {
+      id, node: { isConnected: true }, disposed: { connect(fn) { this.close = fn; } },
+      content: { editor: { focus: () => focused.push(id) } },
+    };
+  }
+  const file = panel("file"), notebook = panel("notebook");
+  notebook.content = { activeCell: {
+    node: { focus: () => focused.push("cell") },
+    editor: { focus: () => focused.push("edit") },
+  } };
+  const widgets = [file, notebook];
+  const shell = {
+    widgets: () => widgets, currentWidget: file, activateById() {},
+    currentChanged: { connect(fn) { this.change = fn; } },
+  };
+  const actions = navigation({ shell }, {}, new Set([notebook]));
+  shell.currentChanged.change(null, { oldValue: file, newValue: notebook });
+  shell.currentWidget = null;
+  actions.return[1]();
+  assert.equal(notebook.content.mode, "command");
+  actions.editor[1]();
+  assert.equal(notebook.content.mode, "edit");
+  widgets.pop().disposed.close();
+  actions.return[1]();
+  assert.deepEqual(focused, ["cell", "edit", "file"]);
+  widgets.pop().disposed.close();
+  assert.equal(actions.return[2](), false);
+});
