@@ -191,9 +191,9 @@ inputs keep their own bindings. In menus and dialogs only the hint sequences
 are active, and hints stay inside the menu or dialog.
 
 The colored badge on the left of the status bar follows focus. It shows
-`<Edit:Normal>`, `<Edit:Visual>`, `<Edit:Insert>` or `<Edit:Replace>` with Vim,
-and `<Edit>` without it. Other contexts show `<Command>` for notebook command
-mode, `<Explorer>`, `<Terminal>` or `<GUI>`.
+`Edit:Normal`, `Edit:Visual`, `Edit:Insert` or `Edit:Replace` with Vim,
+and `Edit` without it. Other contexts show `Command` for notebook command
+mode, `Explorer`, `Terminal` or `GUI`.
 
 | Keys | Action |
 | --- | --- |
