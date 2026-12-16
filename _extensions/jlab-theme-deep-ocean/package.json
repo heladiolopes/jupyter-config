@@ -1,0 +1,12 @@
+{
+  "name": "jlab-theme-deep-ocean",
+  "version": "0.1.0",
+  "description": "Material Deep Ocean for JupyterLab",
+  "jupyterlab": {
+    "extension": true,
+    "_build": {
+      "load": "static/remoteEntry.d8efba9a17c8533ee6dd.js",
+      "extension": "./extension"
+    }
+  }
+}

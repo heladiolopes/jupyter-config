@@ -1,0 +1,14 @@
+{
+  "name": "jlab-theme-deep-ocean",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Material Deep Ocean for JupyterLab",
+  "type": "module",
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "webpack": "^5.100.0"
+  }
+}

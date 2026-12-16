@@ -36,8 +36,9 @@ export function modeIndicator(shell, browser, notebooks, statusBar) {
   function refresh() {
     const mode = context();
     badge.textContent = mode;
-    badge.style.backgroundColor = colors[mode];
-    badge.style.color = ["Command", "Explorer", "Terminal"].includes(mode) ? "#0F172A" : "#FFF";
+    badge.style.backgroundColor = `var(--jlab-mode-${mode.replace(":", "-")}, ${colors[mode]})`;
+    const text = ["Command", "Explorer", "Terminal"].includes(mode) ? "#0F172A" : "#FFF";
+    badge.style.color = `var(--jlab-mode-text, ${text})`;
   }
   // Read the settled focus and Vim state after synchronous mode transitions.
   const schedule = () => queueMicrotask(refresh);

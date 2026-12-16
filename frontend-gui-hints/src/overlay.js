@@ -22,11 +22,11 @@ export function overlay(targets) {
     }
     occupied.push({ top, left: x, right: x + width });
     badge.style.cssText = `position:absolute;left:${x}px;top:${top}px;width:${width}px;
-      box-sizing:border-box;text-align:center;background:#ffe56b;color:#201b10;
-      border:1px solid #765700;border-radius:4px;box-shadow:0 1px 3px #0006;
+      box-sizing:border-box;text-align:center;background:var(--jlab-hint-key,#ffe56b);color:var(--jlab-hint-ink,#201b10);
+      border:1px solid var(--jlab-hint-match,#765700);border-radius:4px;box-shadow:0 1px 3px #0006;
       font:bold 12px/16px var(--jp-code-font-family,monospace);text-transform:uppercase`;
     const matched = document.createElement("span");
-    matched.style.color = "#945109";
+    matched.style.color = "var(--jlab-hint-match,#945109)";
     badge.append(matched, document.createTextNode(label));
     layer.append(badge);
     return badge;
@@ -65,10 +65,10 @@ export function reference(bindings, index, actions, modal = false) {
   const layer = document.createElement(modal ? "dialog" : "div");
   layer.className = "jlab-navigation";
   layer.style.cssText = `position:fixed;z-index:2147483647;bottom:32px;right:16px;
-    padding:14px 18px;background:#0b1226;color:white;box-sizing:border-box;
+    padding:14px 18px;background:var(--jlab-hint-panel,#0b1226);color:var(--jlab-hint-text,white);box-sizing:border-box;
     font:14px/1.5 var(--jp-ui-font-family,sans-serif);box-shadow:0 10px 36px #000a;
     width:min(${modal ? 440 : 300}px,calc(100vw - 32px));max-height:80vh;
-    overflow:auto;border:2px solid #67e8f9;border-radius:12px`;
+    overflow:auto;border:2px solid var(--jlab-hint-accent,#67e8f9);border-radius:12px`;
   function add(tag, text, style, parent = layer) {
     const element = document.createElement(tag);
     element.style.cssText = style;
@@ -79,25 +79,25 @@ export function reference(bindings, index, actions, modal = false) {
   const header = add("div", "", "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px");
   add("strong", modal ? "SHORTCUTS" : "WHICH-KEY", "letter-spacing:1px", header);
   if (modal) {
-    const close = add("button", "Close (Esc)", "background:#67e8f9;color:#0b1226;border:none;border-radius:4px;padding:5px", header);
+    const close = add("button", "Close (Esc)", "background:var(--jlab-hint-accent,#67e8f9);color:var(--jlab-hint-panel,#0b1226);border:none;border-radius:4px;padding:5px", header);
     close.onclick = () => layer.close();
     layer.onclose = () => layer.remove();
   } else {
     layer.style.pointerEvents = "none";
-    add("strong", bindings[0].strokes.slice(0, index).join(" "), "color:#67e8f9;overflow-wrap:anywhere", header);
+    add("strong", bindings[0].strokes.slice(0, index).join(" "), "color:var(--jlab-hint-accent,#67e8f9);overflow-wrap:anywhere", header);
   }
   let group;
   const rows = modal ? bindings.map(b => ({ ...b, key: b.strokes.join(" ") })) : continuations(bindings, index);
   for (const { name, names, key, explorer } of rows) {
     if (modal && group !== explorer) {
       group = explorer;
-      add("strong", group ? "File explorer" : "GUI navigation", "display:block;margin-top:12px;color:#d8b4fe");
+      add("strong", group ? "File explorer" : "GUI navigation", "display:block;margin-top:12px;color:var(--jlab-hint-group,#d8b4fe)");
     }
     const row = add("div", "", "display:flex;align-items:center;gap:14px;margin:6px 0;overflow-wrap:anywhere");
     add("kbd", key, `min-width:${modal ? "7em" : "1.4em"};padding:2px 5px;text-align:center;
-      background:#fde047;color:#101729;border-radius:4px;font:bold 14px/19px var(--jp-code-font-family,monospace)`, row);
-    if (names) add("strong", names.every(n => windows.has(n)) ? "+ Windows" : "+ More", "color:#d8b4fe", row);
-    else add("span", actions[name][0], "color:white", row);
+      background:var(--jlab-hint-key,#fde047);color:var(--jlab-hint-ink,#101729);border-radius:4px;font:bold 14px/19px var(--jp-code-font-family,monospace)`, row);
+    if (names) add("strong", names.every(n => windows.has(n)) ? "+ Windows" : "+ More", "color:var(--jlab-hint-group,#d8b4fe)", row);
+    else add("span", actions[name][0], "color:var(--jlab-hint-text,white)", row);
   }
   (document.querySelector("dialog:modal") || document.body).append(layer);
   if (modal) layer.showModal();

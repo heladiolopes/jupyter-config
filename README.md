@@ -168,6 +168,30 @@ sessions. To show the read-only manager instead, explicitly enable
 
 Merge this setting with any existing page configuration.
 
+## Material Deep Ocean
+
+Fresh installs use Material Deep Ocean. Existing installations keep their
+theme when you run `jlab init`. To switch, choose **Settings → Theme →
+Material Deep Ocean**. Set the terminal theme to **Inherit** to follow the
+application colors. Terminal ANSI colors remain unchanged.
+
+The [theme stylesheet](frontend-theme/src/index.css) loads after JupyterLab
+Dark. Edit the `--ocean-*` palette to customize the workspace, notebook
+syntax, Vim mode badge, and GUI hints. To rebuild and install from this
+checkout, stop running `jlab` sessions and run
+
+```sh
+npm ci --prefix frontend-theme
+npm test --prefix frontend-theme
+npm run --prefix frontend-theme build
+go install ./cmd/jlab
+jlab init
+```
+
+The Go binary embeds the generated extension under
+`_extensions/jlab-theme-deep-ocean`. Commit the rebuilt files with source
+changes. Users installing the binary don't need Node.js.
+
 ## GUI hints
 
 Use the standalone `jlab-gui-hints` extension with Vim enabled or disabled.

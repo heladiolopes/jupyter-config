@@ -178,7 +178,7 @@ func (p paths) seed() error {
 }
 
 func (p paths) installExtensions() error {
-	for _, name := range []string{"jlab-vim-editing", "jlab-gui-hints"} {
+	for _, name := range []string{"jlab-vim-editing", "jlab-gui-hints", "jlab-theme-deep-ocean"} {
 		if err := p.installExtension(name); err != nil {
 			return fmt.Errorf("install %s: %w", name, err)
 		}

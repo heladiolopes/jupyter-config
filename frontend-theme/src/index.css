@@ -1,0 +1,140 @@
+/* Deep Ocean surfaces and syntax follow the Waybar, Kitty and Bat palettes. */
+:root {
+  --ocean-base: #0f111a;
+  --ocean-panel: #161c26;
+  --ocean-surface: #1c252b;
+  --ocean-overlay: #2e3c43;
+  --ocean-text: #e0e0e0;
+  --ocean-muted: #9da9ba;
+  --ocean-blue: #2979ff;
+  --ocean-link: #79adff;
+  --ocean-green: #00e676;
+  --ocean-cyan: #00e5ff;
+  --ocean-purple: #ed81ff;
+  --ocean-gold: #ebcb8b;
+  --ocean-red: #ff8090;
+
+  --jp-layout-color0: var(--ocean-base);
+  --jp-layout-color1: var(--ocean-panel);
+  --jp-layout-color2: var(--ocean-surface);
+  --jp-layout-color3: var(--ocean-overlay);
+  --jp-layout-color4: #4c566a;
+  --jp-border-color0: #586579;
+  --jp-border-color1: #3b4252;
+  --jp-border-color2: var(--ocean-overlay);
+  --jp-border-color3: var(--ocean-surface);
+  --jp-ui-font-color0: #f2f5fa;
+  --jp-ui-font-color1: var(--ocean-text);
+  --jp-ui-font-color2: #b1bdcd;
+  --jp-ui-font-color3: var(--ocean-muted);
+  --jp-content-font-color0: var(--jp-ui-font-color0);
+  --jp-content-font-color1: var(--ocean-text);
+  --jp-content-font-color2: var(--jp-ui-font-color2);
+  --jp-content-font-color3: var(--ocean-muted);
+  --jp-content-link-color: var(--ocean-link);
+  --jp-content-link-visited-color: var(--ocean-purple);
+  --jp-brand-color0: #205bc4;
+  --jp-brand-color1: var(--ocean-blue);
+  --jp-brand-color2: var(--ocean-link);
+  --jp-brand-color3: #a7caff;
+  --jp-brand-color4: #dae9ff;
+  --jp-accent-color1: var(--ocean-green);
+  --jp-success-color1: var(--ocean-green);
+  --jp-info-color1: var(--ocean-cyan);
+  --jp-warn-color1: var(--ocean-gold);
+  --jp-error-color1: #ff5252;
+  --jp-focus-outline-color: var(--ocean-link);
+  --jp-accept-color-normal: var(--jp-brand-color0);
+  --jp-input-background: var(--ocean-base);
+  --jp-input-border-color: var(--jp-border-color1);
+  --jp-input-box-shadow: inset 0 0 2px var(--ocean-blue);
+  --jp-scrollbar-background-color: var(--ocean-panel);
+  --jp-scrollbar-thumb-color: 76, 86, 106;
+
+  --jp-cell-editor-background: var(--ocean-base);
+  --jp-cell-editor-border-color: var(--jp-border-color2);
+  --jp-cell-editor-box-shadow: inset 0 0 2px var(--ocean-blue);
+  --jp-cell-prompt-not-active-font-color: var(--ocean-muted);
+  --jp-cell-inprompt-font-color: var(--ocean-link);
+  --jp-cell-outprompt-font-color: var(--ocean-gold);
+  --jp-notebook-select-background: #182a45;
+  --jp-rendermime-error-background: #341c29;
+  --jp-rendermime-table-row-background: var(--ocean-surface);
+  --jp-rendermime-table-row-hover-background: var(--ocean-overlay);
+  --jp-editor-selected-background: var(--ocean-surface);
+  --jp-editor-selected-focused-background: var(--ocean-overlay);
+  --jp-editor-cursor-color: #ff4151;
+  --jp-search-selected-match-background-color: var(--ocean-gold);
+  --jp-search-selected-match-color: var(--ocean-base);
+  --jp-search-unselected-match-background-color: #49402d;
+  --jp-search-unselected-match-color: var(--ocean-text);
+
+  /* Lighten Bat's blue, purple and comments for small text on dark cells. */
+  --jp-mirror-editor-keyword-color: var(--ocean-purple);
+  --jp-mirror-editor-atom-color: var(--ocean-cyan);
+  --jp-mirror-editor-number-color: var(--ocean-cyan);
+  --jp-mirror-editor-def-color: var(--ocean-link);
+  --jp-mirror-editor-variable-color: var(--ocean-text);
+  --jp-mirror-editor-variable-2-color: var(--ocean-link);
+  --jp-mirror-editor-variable-3-color: var(--ocean-gold);
+  --jp-mirror-editor-punctuation-color: #b1bdcd;
+  --jp-mirror-editor-property-color: var(--ocean-link);
+  --jp-mirror-editor-operator-color: var(--ocean-purple);
+  --jp-mirror-editor-comment-color: var(--ocean-muted);
+  --jp-mirror-editor-string-color: var(--ocean-green);
+  --jp-mirror-editor-string-2-color: #69f0ae;
+  --jp-mirror-editor-meta-color: var(--ocean-gold);
+  --jp-mirror-editor-qualifier-color: var(--ocean-link);
+  --jp-mirror-editor-builtin-color: var(--ocean-cyan);
+  --jp-mirror-editor-bracket-color: var(--ocean-text);
+  --jp-mirror-editor-tag-color: var(--ocean-red);
+  --jp-mirror-editor-attribute-color: var(--ocean-gold);
+  --jp-mirror-editor-header-color: var(--ocean-link);
+  --jp-mirror-editor-quote-color: var(--ocean-green);
+  --jp-mirror-editor-link-color: var(--ocean-link);
+  --jp-mirror-editor-error-color: var(--ocean-red);
+  --jp-mirror-editor-hr-color: var(--ocean-muted);
+
+  --jlab-mode-text: var(--ocean-base);
+  --jlab-mode-Edit-Normal: var(--ocean-link);
+  --jlab-mode-Edit-Visual: var(--ocean-purple);
+  --jlab-mode-Edit-Insert: var(--ocean-green);
+  --jlab-mode-Edit-Replace: var(--ocean-red);
+  --jlab-mode-Command: var(--ocean-gold);
+  --jlab-mode-Explorer: var(--ocean-cyan);
+  --jlab-mode-Terminal: #ffad81;
+  --jlab-mode-GUI: #b1bdcd;
+  --jlab-mode-Edit: #8fbcbb;
+  --jlab-hint-key: var(--ocean-gold);
+  --jlab-hint-ink: var(--ocean-base);
+  --jlab-hint-match: #804113;
+  --jlab-hint-panel: var(--ocean-panel);
+  --jlab-hint-text: var(--ocean-text);
+  --jlab-hint-accent: var(--ocean-cyan);
+  --jlab-hint-group: var(--ocean-purple);
+}
+
+.jp-Notebook.jp-mod-editMode .jp-Cell.jp-mod-active {
+  --jp-cell-editor-active-border-color: var(--ocean-green);
+  --jp-cell-editor-box-shadow: none;
+}
+
+.cm-editor .cm-activeLine,
+.cm-editor .cm-activeLineGutter {
+  background-color: var(--ocean-surface);
+}
+
+.cm-editor .cm-gutters {
+  color: var(--ocean-muted);
+  background-color: var(--ocean-base);
+}
+
+/* Vim supplies its own block cursor and sets the glyph color inline. */
+.cm-editor.cm-focused .cm-fat-cursor {
+  background: var(--jp-editor-cursor-color);
+  color: var(--ocean-base) !important;
+}
+
+.cm-editor:not(.cm-focused) .cm-fat-cursor {
+  outline-color: var(--jp-editor-cursor-color);
+}

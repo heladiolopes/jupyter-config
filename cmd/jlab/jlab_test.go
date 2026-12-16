@@ -156,7 +156,13 @@ printf '%s\n' "$@" "$UV_PROJECT_ENVIRONMENT" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE
 	if _, err := os.Stat(filepath.Join(p.state, "server.json")); !os.IsNotExist(err) {
 		t.Fatalf("legacy runtime was imported: %v", err)
 	}
-	extensions := []string{"jlab-vim-editing", "jlab-gui-hints"}
+	theme := filepath.Join(p.config, "lab/user-settings/@jupyterlab/apputils-extension/themes.jupyterlab-settings")
+	if !strings.Contains(mustRead(t, theme), `"theme": "Material Deep Ocean"`) {
+		t.Fatal("missing default Deep Ocean theme")
+	}
+	const preference = `{"theme":"JupyterLab Dark"}`
+	mustWrite(t, theme, preference, 0o600)
+	extensions := []string{"jlab-vim-editing", "jlab-gui-hints", "jlab-theme-deep-ocean"}
 	checkExtension := func(name string) string {
 		t.Helper()
 		extension := p.jupyter("labextensions", name)
@@ -191,6 +197,13 @@ printf '%s\n' "$@" "$UV_PROJECT_ENVIRONMENT" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE
 		if _, err := os.Stat(checkExtension(name)); !os.IsNotExist(err) {
 			t.Fatalf("obsolete %s asset survived the update: %v", name, err)
 		}
+	}
+	if got := mustRead(t, theme); got != preference {
+		t.Fatalf("existing theme changed to %q", got)
+	}
+	css := p.jupyter("labextensions", "jlab-theme-deep-ocean", "themes", "jlab-theme-deep-ocean", "index.css")
+	if !strings.Contains(mustRead(t, css), "--jp-layout-color0") {
+		t.Fatal("missing Deep Ocean stylesheet")
 	}
 	if got := mustRead(t, filepath.Join(p.config, "lab/user-settings/custom.json")); got != "new setting" {
 		t.Fatalf("reinitialization changed settings: %q", got)
