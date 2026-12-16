@@ -8,7 +8,7 @@ async function keyboard(settings) {
   const handler = sequenceHandler(() => keys, name => actions.push(name), (items, index) => {
     layers.push(items.map(b => b.strokes[index]));
     return { remove: () => layers.pop() };
-  });
+  }, () => settings?.sequenceTimeout ?? 5000);
   function press(...keys) {
     for (const key of keys) handler.keydown({
       ...(typeof key === "string" ? { key } : key),
@@ -43,7 +43,12 @@ test("discovery delay, timeout, cancellation and invalid input", async t => {
   assert.equal(layers.length, 0);
   t.mock.timers.tick(1);
   assert.ok(layers[0].includes("w"));
-  t.mock.timers.tick(1200);
+  t.mock.timers.tick(4699);
+  press("w");
+  assert.ok(layers[0].includes("h"));
+  t.mock.timers.tick(4999);
+  assert.equal(layers.length, 1);
+  t.mock.timers.tick(1);
   assert.equal(layers.length, 0);
   press("f");
   assert.deepEqual(actions, []);
@@ -92,4 +97,23 @@ test("half pages stop at the edge and empty directories have no motions", async 
   items.length = 0;
   for (const key of ["next", "previousEntry", "first", "last", "pageDown"]) move(browser, key);
   assert.equal(index, 2);
+});
+
+test("custom timeout starts at the prefix, not panel reveal", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { press, layers } = await keyboard({ sequenceTimeout: 500 });
+  press(" ");
+  t.mock.timers.tick(499);
+  assert.equal(layers.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(layers.length, 0);
+});
+
+test("continuations group configured prefixes and expand one key at a time", async () => {
+  const { continuations } = await import("../src/overlay.js");
+  const { bindings } = await import("../src/keys.js");
+  const keys = bindings({ shortcuts: { left: ["<leader> x h"], right: ["<leader> x l"] } })
+    .filter(b => b.strokes[1] === "x");
+  assert.deepEqual(continuations(keys, 1), [{ key: "x", names: ["left", "right"] }]);
+  assert.deepEqual(continuations(keys, 2), [{ key: "h", name: "left" }, { key: "l", name: "right" }]);
 });

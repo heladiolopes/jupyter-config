@@ -172,15 +172,28 @@ Merge this setting with any existing page configuration.
 
 Use the standalone `jlab-gui-hints` extension with Vim enabled or disabled.
 Press and release `Space` (the leader), then type the next key. Uppercase
-letters mean Shift. Pause for 300 ms to see available continuations.
-`Esc`, an unmatched key, a focus change, or a 1.5-second pause cancels a
-pending sequence. Press `Space ?` for the current shortcuts or search for
-**GUI Hints** in the command palette.
+letters mean Shift. Pause for 300 ms to see available continuations in
+which-key. Press `w` to expand the window commands. Each valid prefix
+restarts the five-second timeout. Press `Esc`, type an unmatched key,
+click or change focus to cancel. Press `Space ?` for the shortcut reference
+or search for **GUI Hints** in the command palette.
 
-These keys work in the GUI and in notebook command mode. Editors (including
-Vim Normal, Visual and Insert modes), terminals, filters, rename inputs and
-other text fields keep their own bindings. In menus and dialogs only the hint
-sequences are active, and hints stay inside the menu or dialog.
+These keys work in the GUI and in notebook command mode. In files and
+notebook cells, leader shortcuts also work in idle Vim Normal mode.
+`Space` starts a shortcut instead of moving the cursor. Try `Space e`
+to visit the explorer and `Space i` to return. Vim keeps all `g` sequences
+(including `gt` and `gT`), pending commands, counts, registers, searches
+and surround operations. Cancel a leader sequence with `Esc` to stay in
+Normal mode.
+
+Visual, Insert and Replace modes, editors without Vim, terminals and text
+inputs keep their own bindings. In menus and dialogs only the hint sequences
+are active, and hints stay inside the menu or dialog.
+
+The colored badge on the left of the status bar follows focus. It shows
+`<Edit:Normal>`, `<Edit:Visual>`, `<Edit:Insert>` or `<Edit:Replace>` with Vim,
+and `<Edit>` without it. Other contexts show `<Command>` for notebook command
+mode, `<Explorer>`, `<Terminal>` or `<GUI>`.
 
 | Keys | Action |
 | --- | --- |
@@ -218,12 +231,14 @@ These shortcuts apply while the directory listing has focus.
 ### Configure and install
 
 In **Settings → Settings Editor → GUI Hints**, use the JSON editor to
-change the leader or replace an action's sequences. For example, these
+change the leader, set `sequenceTimeout` in milliseconds (default 5000,
+minimum 500) or replace an action's sequences. For example, these
 settings assign the explorer to `, b` and disable the rename shortcut.
 
 ```json
 {
   "leader": ",",
+  "sequenceTimeout": 5000,
   "shortcuts": {
     "explorer": ["<leader> b"],
     "rename": []

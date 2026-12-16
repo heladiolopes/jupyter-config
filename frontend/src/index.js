@@ -144,13 +144,43 @@ class EditingKeys {
     this.notebooks = notebooks;
     this.multi = false;
     this.surroundTimer = null;
+    this.modeChanged = () => {
+      if (view.hasFocus) view.dom.dispatchEvent(new CustomEvent("jlab-vim-change", { bubbles: true }));
+    };
+    this.query = event => {
+      const cm = getCM(view);
+      const vim = cm?.state.vim;
+      if (!vim) return;
+      const input = vim.inputState;
+      const mode = vim.insertMode ? (cm.state.overwrite ? "Replace" : "Insert")
+        : vim.visualMode ? "Visual" : "Normal";
+      event.detail.mode = mode;
+      event.detail.idle = mode === "Normal" && !cm.state.dialog && !vim.expectLiteralNext &&
+        !input.operator && !input.motion && !input.registerName && !input.keyBuffer.length &&
+        !input.prefixRepeat.length && !input.motionRepeat.length &&
+        this.surroundTimer === null && !pendingSurrounds.has(view);
+    };
+    view.contentDOM.addEventListener("jlab-vim-query", this.query);
     this.keydown = this.keydown.bind(this);
     this.blur = this.blur.bind(this);
     view.dom.addEventListener("keydown", this.keydown, true);
     view.dom.addEventListener("focusout", this.blur);
+    this.update();
+  }
+
+  // Vim can be enabled or disabled by reconfiguring an existing view.
+  update() {
+    const cm = getCM(this.view);
+    if (cm === this.cm) return;
+    this.cm?.off("vim-mode-change", this.modeChanged);
+    this.cm = cm;
+    cm?.on("vim-mode-change", this.modeChanged);
+    this.modeChanged();
   }
 
   destroy() {
+    this.cm?.off("vim-mode-change", this.modeChanged);
+    this.view.contentDOM.removeEventListener("jlab-vim-query", this.query);
     this.clearSurroundPrefix();
     this.view.dom.removeEventListener("keydown", this.keydown, true);
     this.view.dom.removeEventListener("focusout", this.blur);

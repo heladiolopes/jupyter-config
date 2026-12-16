@@ -6,7 +6,7 @@
     "extension": true,
     "schemaDir": "schemas",
     "_build": {
-      "load": "static/remoteEntry.f1667238f145c6d89020.js",
+      "load": "static/remoteEntry.bebf4f7a3b7387ca6876.js",
       "extension": "./extension"
     }
   }

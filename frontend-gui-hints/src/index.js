@@ -2,8 +2,10 @@ import { ICommandPalette } from "@jupyterlab/apputils";
 import { IDefaultFileBrowser } from "@jupyterlab/filebrowser";
 import { INotebookTracker } from "@jupyterlab/notebook";
 import { ISettingRegistry } from "@jupyterlab/settingregistry";
+import { IStatusBar } from "@jupyterlab/statusbar";
 import { startSession } from "./controller.js";
 import { bindings, sequenceHandler } from "./keys.js";
+import { modeIndicator, vimState } from "./mode.js";
 import { navigation } from "./navigation.js";
 import { overlay, reference } from "./overlay.js";
 import { discover, runTarget, scope } from "./targets.js";
@@ -16,8 +18,11 @@ export default {
   id,
   autoStart: true,
   requires: [IDefaultFileBrowser, ISettingRegistry],
-  optional: [ICommandPalette, INotebookTracker],
-  activate(app, browser, registry, palette, notebooks) {
+  optional: [ICommandPalette, INotebookTracker, IStatusBar],
+  activate(app, browser, registry, palette, notebooks, statusBar) {
+    if (statusBar) modeIndicator(app.shell, browser, notebooks, statusBar);
+    let leader = "Space", timeout = 5000;
+    const enabled = b => app.commands.isEnabled(commandId(b.name));
     let stop, keys = bindings();
     function hints(focusOnly) {
       stop?.();
@@ -28,14 +33,18 @@ export default {
       ...navigation(app, browser, notebooks),
       activate: ["Show Hints to Activate", () => hints(false)],
       focus: ["Show Hints to Focus", () => hints(true)],
-      help: ["Show shortcuts", () => { reference(keys, 0, actions, true); }],
+      help: ["Show shortcuts", () => { reference(keys.filter(enabled), 0, actions, true); }],
     };
     for (const [name, [label, execute, isEnabled]] of Object.entries(actions)) {
       const command = commandId(name);
       app.commands.addCommand(command, { label, execute, isEnabled });
       palette?.addItem({ command, category: "GUI Hints" });
     }
-    const handler = sequenceHandler(target => {
+    const handler = sequenceHandler((target, key) => {
+      if (target.closest?.(".cm-content") && !target.closest(".jp-Terminal,input,textarea,select")) {
+        if (key !== leader || !vimState(target).idle || scope() !== document.body) return [];
+        return keys.filter(b => !b.explorer && b.strokes[0] === leader);
+      }
       if (target.closest?.(typing) || target.isContentEditable) return [];
       const scoped = scope() !== document.body;
       const explorer = browser.listing.node.contains(target);
@@ -43,8 +52,7 @@ export default {
     }, name => {
       const command = commandId(name);
       if (app.commands.isEnabled(command)) void app.commands.execute(command);
-    }, (matches, index) => reference(matches.filter(b =>
-      app.commands.isEnabled(commandId(b.name))), index, actions));
+    }, (matches, index) => reference(matches.filter(enabled), index, actions), () => timeout);
     window.addEventListener("keydown", event => {
       if (!stop) handler.keydown(event);
     }, true);
@@ -55,6 +63,8 @@ export default {
       function update() {
         handler.cancel();
         keys = bindings(settings.composite);
+        leader = settings.composite.leader ?? "Space";
+        timeout = settings.composite.sequenceTimeout ?? 5000;
       }
       update();
       settings.changed.connect(update);

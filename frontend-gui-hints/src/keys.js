@@ -37,7 +37,7 @@ export function bindings({ leader = "Space", shortcuts = {} } = {}) {
   return result;
 }
 
-export function sequenceHandler(getBindings, execute, show) {
+export function sequenceHandler(getBindings, execute, show, getTimeout = () => 5000) {
   let pending, index, timeout, delay, layer;
   function cancel() {
     pending = undefined;
@@ -51,18 +51,21 @@ export function sequenceHandler(getBindings, execute, show) {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.altKey) return cancel();
     const key = (event.ctrlKey ? "Ctrl-" : "") + (event.key === " " ? "Space" : event.key);
     if (!pending) index = 0;
-    const matches = (pending ?? getBindings(event.target)).filter(b => b.strokes[index] === key);
+    const matches = (pending ?? getBindings(event.target, key)).filter(b => b.strokes[index] === key);
     if (!matches.length && !pending) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.repeat && (pending || !repeatable.has(matches[0].name))) return;
+    const visible = !!layer;
     cancel();
     if (!matches.length || (index && key === "Escape")) return;
     index++;
     if (matches[0].strokes.length === index) return execute(matches[0].name);
     pending = matches;
-    delay = setTimeout(() => { layer = show(matches, index); }, 300);
-    timeout = setTimeout(cancel, 1500);
+    const reveal = () => { layer = show(matches, index); };
+    if (visible) reveal();
+    else delay = setTimeout(reveal, 300);
+    timeout = setTimeout(cancel, getTimeout());
   }
   return { keydown, cancel };
 }

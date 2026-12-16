@@ -55,9 +55,12 @@ export function navigation(app, browser, notebooks) {
   function focus(widget) {
     if (live(widget)) shell.activateById(widget.id);
   }
-  function edit() {
+  function editTarget() {
     const widget = shell.currentWidget;
-    const target = widget && editor(widget) ? widget : lastEditor;
+    return widget && editor(widget) ? widget : lastEditor;
+  }
+  function edit() {
+    const target = editTarget();
     if (!live(target)) return;
     focus(target);
     if (notebooks?.has(target)) {
@@ -67,9 +70,10 @@ export function navigation(app, browser, notebooks) {
   }
   const native = (label, command) => [label, () => commands.execute(command),
     () => commands.isEnabled(command)];
-  const direction = side => ["Focus panel " + side, () => {
-    if (shell.currentWidget) focus(neighbor(shell.currentWidget, main(), side));
-  }];
+  const direction = (side, label) => {
+    const target = () => shell.currentWidget && neighbor(shell.currentWidget, main(), side);
+    return ["Focus " + label, () => focus(target()), () => !!target()];
+  };
   const canSplit = () => !!shell.currentWidget && commands.hasCommand("application:split-tab") &&
     shell.getMainAreaTabBar?.(shell.currentWidget)?.titles.length > 1;
   const split = side => [side === "right" ? "Split right" : "Split below", () => {
@@ -89,14 +93,15 @@ export function navigation(app, browser, notebooks) {
         selected.scrollIntoView({ block: "nearest" });
       } else browser.listing.activate();
     }],
-    editor: ["Focus editor", edit],
+    editor: ["Focus editor", edit, () => !!live(editTarget())],
     palette: native("Open command palette", "apputils:activate-command-palette"),
     path: native("Open path", "filebrowser:open-path"),
     nextTab: native("Next tab", "application:activate-next-tab"),
     previousTab: native("Previous tab", "application:activate-previous-tab"),
     cycle: native("Cycle panels", "application:activate-next-tab-bar"),
-    previous: ["Previous panel", () => focus(previous)],
-    left: direction("left"), right: direction("right"), down: direction("down"), up: direction("up"),
+    previous: ["Previous panel", () => focus(previous), () => !!live(previous) && previous !== shell.currentWidget],
+    left: direction("left", "left"), right: direction("right", "right"),
+    down: direction("down", "below"), up: direction("up", "above"),
     splitRight: split("right"), splitBelow: split("bottom"),
     close: native("Close tab", "application:close"),
     next: motion("Next entry", "next"), previousEntry: motion("Previous entry", "previousEntry"),

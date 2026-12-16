@@ -1,6 +1,6 @@
 {
   "title": "GUI Hints",
-  "description": "Keyboard navigation outside editors and terminals.",
+  "description": "Keyboard navigation in the GUI and Vim Normal mode.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -10,6 +10,13 @@
       "description": "Space or a single printable key other than g or G.",
       "pattern": "^(Space|[^gG\\s])$",
       "default": "Space"
+    },
+    "sequenceTimeout": {
+      "type": "integer",
+      "title": "Sequence timeout (ms)",
+      "description": "Time to wait after each shortcut prefix, in milliseconds.",
+      "minimum": 500,
+      "default": 5000
     },
     "shortcuts": {
       "type": "object",

@@ -45,35 +45,59 @@ export function overlay(targets) {
   };
 }
 
+export function continuations(bindings, index) {
+  const rows = new Map();
+  for (const { name, strokes } of bindings) {
+    const key = strokes[index];
+    if (strokes.length === index + 1) rows.set(key, { key, name });
+    else {
+      if (!rows.has(key)) rows.set(key, { key, names: [] });
+      rows.get(key).names.push(name);
+    }
+  }
+  return [...rows.values()];
+}
+
+const windows = new Set(["left", "right", "up", "down", "cycle", "previous", "splitRight", "splitBelow", "close"]);
+
 export function reference(bindings, index, actions, modal = false) {
+  if (!bindings.length) return;
   const layer = document.createElement(modal ? "dialog" : "div");
   layer.className = "jlab-navigation";
-  layer.style.cssText = `position:fixed;z-index:2147483647;bottom:20px;right:20px;
-    padding:16px;background:var(--jp-layout-color1);color:var(--jp-ui-font-color1);
-    font:14px/1.6 var(--jp-ui-font-family);box-shadow:0 4px 20px #0005;
-    max-height:75vh;overflow:auto;border:1px solid var(--jp-border-color1);border-radius:6px`;
+  layer.style.cssText = `position:fixed;z-index:2147483647;bottom:32px;right:16px;
+    padding:14px 18px;background:#0b1226;color:white;box-sizing:border-box;
+    font:14px/1.5 var(--jp-ui-font-family,sans-serif);box-shadow:0 10px 36px #000a;
+    width:min(${modal ? 440 : 300}px,calc(100vw - 32px));max-height:80vh;
+    overflow:auto;border:2px solid #67e8f9;border-radius:12px`;
+  function add(tag, text, style, parent = layer) {
+    const element = document.createElement(tag);
+    element.style.cssText = style;
+    element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+  const header = add("div", "", "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px");
+  add("strong", modal ? "SHORTCUTS" : "WHICH-KEY", "letter-spacing:1px", header);
   if (modal) {
-    const close = document.createElement("button");
-    close.textContent = "Close (Esc)";
+    const close = add("button", "Close (Esc)", "background:#67e8f9;color:#0b1226;border:none;border-radius:4px;padding:5px", header);
     close.onclick = () => layer.close();
-    layer.append(close);
     layer.onclose = () => layer.remove();
-  } else layer.style.pointerEvents = "none";
+  } else {
+    layer.style.pointerEvents = "none";
+    add("strong", bindings[0].strokes.slice(0, index).join(" "), "color:#67e8f9;overflow-wrap:anywhere", header);
+  }
   let group;
-  for (const { name, strokes, explorer } of bindings) {
+  const rows = modal ? bindings.map(b => ({ ...b, key: b.strokes.join(" ") })) : continuations(bindings, index);
+  for (const { name, names, key, explorer } of rows) {
     if (modal && group !== explorer) {
       group = explorer;
-      const header = document.createElement("strong");
-      header.style.display = "block";
-      header.textContent = group ? "File explorer" : "GUI navigation";
-      layer.append(header);
+      add("strong", group ? "File explorer" : "GUI navigation", "display:block;margin-top:12px;color:#d8b4fe");
     }
-    const row = document.createElement("div");
-    const key = document.createElement("kbd");
-    key.style.cssText = "display:inline-block;min-width:9em;font-weight:bold";
-    key.textContent = strokes.slice(index).join(" ");
-    row.append(key, actions[name][0]);
-    layer.append(row);
+    const row = add("div", "", "display:flex;align-items:center;gap:14px;margin:6px 0;overflow-wrap:anywhere");
+    add("kbd", key, `min-width:${modal ? "7em" : "1.4em"};padding:2px 5px;text-align:center;
+      background:#fde047;color:#101729;border-radius:4px;font:bold 14px/19px var(--jp-code-font-family,monospace)`, row);
+    if (names) add("strong", names.every(n => windows.has(n)) ? "+ Windows" : "+ More", "color:#d8b4fe", row);
+    else add("span", actions[name][0], "color:white", row);
   }
   (document.querySelector("dialog:modal") || document.body).append(layer);
   if (modal) layer.showModal();
