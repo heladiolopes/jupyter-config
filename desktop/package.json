@@ -1,0 +1,42 @@
+{
+  "name": "jlab-desktop",
+  "productName": "JLab Desktop",
+  "desktopName": "jlab-desktop.desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A dedicated desktop window for JupyterLab",
+  "author": "Heladio Lopes",
+  "type": "module",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node --test --test-concurrency=1 test/*.e2e.js",
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never",
+    "dist:mac:arm64": "electron-builder --mac dmg --arm64 --publish never -c.mac.identity=-",
+    "dist:mac:x64": "electron-builder --mac dmg --x64 --publish never -c.mac.identity=null"
+  },
+  "devDependencies": {
+    "electron": "45.8.1",
+    "electron-builder": "26.18.0",
+    "playwright": "1.66.0",
+    "smol-toml": "1.9.1"
+  },
+  "build": {
+    "appId": "com.heladiolopes.jlabdesktop",
+    "toolsets": { "appimage": "1.0.3" },
+    "files": ["app/**"],
+    "icon": "app/icon.png",
+    "linux": {
+      "syncDesktopName": true,
+      "category": "Development",
+      "executableName": "jlab-desktop",
+      "executableArgs": [],
+      "artifactName": "JLab-Desktop-${version}-x86_64.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "artifactName": "JLab-Desktop-${version}-${arch}.${ext}"
+    }
+  }
+}

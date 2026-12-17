@@ -29,6 +29,7 @@ const usage = `Usage: jlab COMMAND [options]
   restart   Restart a session
   status    Show session status and URL
   url       Print a session's authenticated URL
+  desktop   Open a running session or a configured server in JLab Desktop
   logs      Show or follow a session's server log
   list      List sessions and their project roots
   kernel    List kernels or manage private registrations
@@ -44,6 +45,7 @@ var descriptions = map[string]string{
 	"restart": "jlab restart [--session NAME] [--root PATH] [--port PORT]",
 	"status":  "jlab status [--session NAME]",
 	"url":     "jlab url [--session NAME]",
+	"desktop": "jlab desktop [--session NAME | --config PATH | --url-stdin]",
 	"logs":    "jlab logs [--session NAME] [--follow]",
 	"list":    "jlab list",
 	"kernel":  "jlab kernel list | add NAME --python PATH [--display-name NAME] [--replace] | remove NAME",
@@ -127,6 +129,8 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) (int, error)
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var from, name, root string
+	var desktopConfig string
+	var urlStdin bool
 	var port int
 	var follow, force bool
 	switch command {
@@ -137,6 +141,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) (int, error)
 		flags.StringVar(&name, "session", "", "session name")
 	}
 	switch command {
+	case "desktop":
+		flags.StringVar(&desktopConfig, "config", "", "standalone desktop TOML configuration")
+		flags.BoolVar(&urlStdin, "url-stdin", false, "read a Jupyter URL from standard input")
 	case "start", "restart":
 		flags.StringVar(&root, "root", "", "project directory")
 		flags.IntVar(&port, "port", 0, "loopback port")
@@ -160,6 +167,10 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) (int, error)
 			}
 		case "session":
 			validateErr = errors.Join(validateErr, validateName(name))
+		case "config":
+			if desktopConfig == "" {
+				validateErr = errors.Join(validateErr, errors.New("config must be a file path"))
+			}
 		case "root":
 			if root == "" {
 				validateErr = errors.Join(validateErr, errors.New("root must be a directory path"))
@@ -175,6 +186,11 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) (int, error)
 	}
 
 	switch command {
+	case "desktop":
+		if (urlStdin && desktopConfig != "") || (name != "" && (urlStdin || desktopConfig != "")) {
+			return 2, fmt.Errorf("choose only one connection option\nUsage: %s", description)
+		}
+		return commandResult(a.desktop(ctx, name, desktopConfig, urlStdin))
 	case "init":
 		return commandResult(a.init(ctx, from))
 	case "list":
@@ -255,6 +271,15 @@ func help(out io.Writer, topic ...string) (int, error) {
 	}
 	if description, ok := descriptions[topic[0]]; ok && len(topic) == 1 {
 		fmt.Fprintln(out, "Usage:", description)
+		if topic[0] == "desktop" {
+			fmt.Fprintln(out, `
+Open this project's running JupyterLab session. Closing the window leaves it running.
+  --session NAME   Open another running session
+  --config PATH    Use a standalone TOML configuration instead of a project
+  --url-stdin      Read a URL from stdin, for example: jlab url | jlab desktop --url-stdin
+
+The first launch downloads and verifies Electron. Later launches use the local copy.`)
+		}
 		return 0, nil
 	}
 	return 2, fmt.Errorf("unknown command %q", strings.Join(topic, " "))

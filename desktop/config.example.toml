@@ -1,0 +1,25 @@
+[server]
+url = "http://127.0.0.1:8888/lab"
+startup_timeout = 30
+shutdown_timeout = 10
+
+# Optional. Start a foreground server only for standalone connections.
+# Use an absolute executable path when launching from a desktop environment.
+# command = [
+#   "jupyter", "lab", "--no-browser",
+#   "--ip=127.0.0.1", "--port=8888", "--ServerApp.port_retries=0"
+# ]
+# cwd = "/absolute/path/to/project"
+
+[window]
+width = 1440
+height = 900
+remember_size = true
+remember_position = true
+
+[browser]
+spellcheck = false
+devtools = false
+# List only the trusted origins needed for your sign-in redirects.
+# auth_origins = ["https://login.example.org"]
+auth_origins = []

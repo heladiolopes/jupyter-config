@@ -6,3 +6,5 @@ __pycache__/
 /frontend/node_modules/
 /frontend-gui-hints/node_modules/
 /frontend-theme/node_modules/
+/desktop/node_modules/
+/desktop/dist/

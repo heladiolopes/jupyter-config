@@ -1,0 +1,97 @@
+name: Desktop
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['desktop/**', 'cmd/jlab/**', 'assets.go', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
+  push:
+    paths: ['desktop/**', 'cmd/jlab/**', 'assets.go', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            build: dist:linux
+            artifact: '*.AppImage'
+          - os: macos-15
+            build: dist:mac:arm64
+            artifact: '*-arm64.dmg'
+          - os: macos-15-intel
+            build: dist:mac:x64
+            artifact: '*-x64.dmg'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test and install the Go launcher before building desktop assets
+        run: |
+          go test ./...
+          go install ./cmd/jlab
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Install test dependencies
+        run: |
+          python -m pip install 'jupyterlab>=4.4,<5' jupyterlab-vim ipykernel ipywidgets matplotlib
+          echo "JLAB_TEST_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+          npm ci --prefix desktop
+          npm test --prefix desktop
+      - name: Package local-test artifacts
+        working-directory: desktop
+        run: npm run ${{ matrix.build }}
+      - name: Exercise X11 and native Wayland
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth weston libgtk-3-0 libnss3 libnss3-tools libasound2 libgbm1
+          export XDG_SESSION_TYPE=x11 JLAB_TEST_TLS=1
+          xvfb-run -a node --test test/installed.js
+          xvfb-run -a npm run test:e2e
+          JLAB_DESKTOP_EXECUTABLE="$(realpath dist/*.AppImage)"
+          export JLAB_DESKTOP_EXECUTABLE
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          xvfb-run -a npm run test:e2e
+          unset DISPLAY
+          XDG_RUNTIME_DIR="$(mktemp -d)"
+          export XDG_RUNTIME_DIR WAYLAND_DISPLAY=jlab-test XDG_SESSION_TYPE=wayland
+          weston --no-config --backend=headless-backend.so --shell=kiosk-shell.so --use-pixman \
+            --socket=jlab-test --width=1600 --height=1000 --idle-time=0 &
+          compositor=$!
+          trap 'kill "$compositor"' EXIT
+          for _ in {1..50}; do
+            if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+            sleep 0.2
+          done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          npm run test:e2e
+      - name: Exercise the Go-installed and packaged Mac app
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: |
+          node --test test/installed.js
+          npm run test:e2e
+          hdiutil verify dist/*.dmg
+          app="$(find dist -maxdepth 2 -name 'JLab Desktop.app' -print -quit)"
+          if test "$(uname -m)" = arm64; then codesign --verify --deep --strict "$app"; fi
+          JLAB_DESKTOP_EXECUTABLE="$PWD/$app/Contents/MacOS/JLab Desktop" npm run test:e2e
+      - uses: actions/upload-artifact@v6
+        with:
+          name: jlab-desktop-${{ matrix.os }}
+          path: desktop/dist/${{ matrix.artifact }}
+          if-no-files-found: error

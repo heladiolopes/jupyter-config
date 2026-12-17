@@ -84,6 +84,26 @@ if the server or its local kernels get stuck. `jlab stop --force` skips
 graceful shutdown. Use the same XDG data and state paths in shells that manage
 the same sessions.
 
+## JLab Desktop
+
+Open a running session in its own window, with JupyterLab's menus, shortcuts,
+extensions, and settings. The same Go executable includes the desktop UI.
+For a checkout of this branch, install it with `go install ./cmd/jlab`.
+
+```sh
+cd ~/dev/my-project
+jlab start
+jlab desktop
+```
+
+The first desktop launch downloads and verifies Electron. Later launches reuse
+it offline. No Node.js or npm installation is needed. Closing the window leaves
+the project running. Use `jlab desktop --session NAME` for a different project
+or `jlab desktop --config ~/remote.toml` for a separate server.
+
+See the [desktop guide](desktop/README.md) for the standalone AppImage and
+macOS builds, authentication, optional server startup, and platform limitations.
+
 ## Add a project kernel
 
 Run from your project directory.
