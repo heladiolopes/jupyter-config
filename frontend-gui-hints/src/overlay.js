@@ -60,6 +60,11 @@ export function continuations(bindings, index) {
 
 const windows = new Set(["left", "right", "up", "down", "cycle", "previous", "splitRight", "splitBelow", "close"]);
 
+const groups = {
+  gui: "GUI navigation", notebook: "Notebook Command mode", explorer: "File explorer",
+  user: "User shortcuts", jupyter: "JupyterLab shortcuts",
+};
+
 export function reference(bindings, index, actions, modal = false) {
   if (!bindings.length) return;
   const layer = document.createElement(modal ? "dialog" : "div");
@@ -67,8 +72,8 @@ export function reference(bindings, index, actions, modal = false) {
   layer.style.cssText = `position:fixed;z-index:2147483647;bottom:32px;right:16px;
     padding:14px 18px;background:var(--jlab-hint-panel,#0b1226);color:var(--jlab-hint-text,white);box-sizing:border-box;
     font:14px/1.5 var(--jp-ui-font-family,sans-serif);box-shadow:0 10px 36px #000a;
-    width:min(${modal ? 440 : 300}px,calc(100vw - 32px));max-height:80vh;
-    overflow:auto;border:2px solid var(--jlab-hint-accent,#67e8f9);border-radius:12px`;
+    width:min(${modal ? 560 : 320}px,calc(100vw - 32px));max-height:80vh;
+    overflow:auto;border:2px solid var(--jlab-hint-accent,#67e8f9);border-radius:0`;
   function add(tag, text, style, parent = layer) {
     const element = document.createElement(tag);
     element.style.cssText = style;
@@ -77,30 +82,64 @@ export function reference(bindings, index, actions, modal = false) {
     return element;
   }
   const header = add("div", "", "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px");
-  add("strong", modal ? "SHORTCUTS" : "WHICH-KEY", "letter-spacing:1px", header);
+  let search;
   if (modal) {
-    const close = add("button", "Close (Esc)", "background:var(--jlab-hint-accent,#67e8f9);color:var(--jlab-hint-panel,#0b1226);border:none;border-radius:4px;padding:5px", header);
+    add("strong", "SHORTCUTS", "letter-spacing:1px", header);
+    const close = add("button", "Close (Esc)", "background:var(--jlab-hint-accent,#67e8f9);color:var(--jlab-hint-panel,#0b1226);border:none;border-radius:0;padding:5px", header);
+    search = add("input", "", "width:100%;box-sizing:border-box;padding:6px 8px;background:inherit;color:inherit;border:1px solid currentColor;font:inherit");
+    search.type = "text";
+    search.placeholder = "Search keys, commands or contexts";
+    search.setAttribute("aria-label", search.placeholder);
+    search.autofocus = true;
     close.onclick = () => layer.close();
     layer.onclose = () => layer.remove();
   } else {
     layer.style.pointerEvents = "none";
     add("strong", bindings[0].strokes.slice(0, index).join(" "), "color:var(--jlab-hint-accent,#67e8f9);overflow-wrap:anywhere", header);
   }
+  const rows = modal || !actions
+    ? bindings.map(b => ({ ...b, key: b.strokes.slice(index).join(" ") }))
+    : continuations(bindings, index);
+  const sections = [];
   let group;
-  const rows = modal ? bindings.map(b => ({ ...b, key: b.strokes.join(" ") })) : continuations(bindings, index);
-  for (const { name, names, key, explorer } of rows) {
-    if (modal && group !== explorer) {
-      group = explorer;
-      add("strong", group ? "File explorer" : "GUI navigation", "display:block;margin-top:12px;color:var(--jlab-hint-group,#d8b4fe)");
+  for (const { name, names, key, context, label, command, selectors } of rows) {
+    if (modal && group !== context) {
+      group = context;
+      const heading = add("strong", groups[group], "display:block;margin-top:12px;color:var(--jlab-hint-group,#d8b4fe)");
+      sections.push({ heading, rows: [] });
     }
     const row = add("div", "", "display:flex;align-items:center;gap:14px;margin:6px 0;overflow-wrap:anywhere");
     add("kbd", key, `min-width:${modal ? "7em" : "1.4em"};padding:2px 5px;text-align:center;
-      background:var(--jlab-hint-key,#fde047);color:var(--jlab-hint-ink,#101729);border-radius:4px;font:bold 14px/19px var(--jp-code-font-family,monospace)`, row);
+      background:var(--jlab-hint-key,#fde047);color:var(--jlab-hint-ink,#101729);border-radius:0;font:bold 14px/19px var(--jp-code-font-family,monospace)`, row);
     if (names) {
       const label = names.every(n => windows.has(n)) ? "Windows"
-        : names.every(n => n === "format") ? "Code" : "More";
+        : names.every(n => n === "format" || n === "runningCell") ? "Code" : "More";
       add("strong", "+ " + label, "color:var(--jlab-hint-group,#d8b4fe)", row);
-    } else add("span", actions[name][0], "color:var(--jlab-hint-text,white)", row);
+    } else add("span", label ?? actions[name][0], "color:var(--jlab-hint-text,white)", row);
+    if (modal) {
+      if (command) row.title = [command, ...selectors].join("\n");
+      const text = [groups[group], key, label ?? actions[name][0], row.title].join(" ").toLowerCase();
+      sections.at(-1).rows.push({ row, text });
+    }
+  }
+  if (search) {
+    const empty = add("p", "No matching shortcuts", "display:none");
+    search.oninput = () => {
+      const query = search.value.toLowerCase().trim();
+      let any = false;
+      for (const { heading, rows } of sections) {
+        let visible = false;
+        for (const { row, text } of rows) {
+          const match = text.includes(query);
+          row.style.display = match ? "flex" : "none";
+          if (match) visible = true;
+        }
+        if (visible) any = true;
+        heading.style.display = visible ? "block" : "none";
+      }
+      empty.style.display = any ? "none" : "block";
+      layer.scrollTop = 0;
+    };
   }
   (document.querySelector("dialog:modal") || document.body).append(layer);
   if (modal) layer.showModal();

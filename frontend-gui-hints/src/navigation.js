@@ -81,6 +81,29 @@ export function navigation(app, browser, notebooks) {
   const canRestore = () => !!editTarget();
   const native = (label, command) => [label, () => commands.execute(command),
     () => commands.isEnabled(command)];
+  function fileAction(label, name, min = 0, max = Infinity) {
+    const command = "filebrowser:" + name;
+    const enabled = () => {
+      const count = Array.from(browser.selectedItems()).length;
+      return count >= min && count <= max && commands.isEnabled(command);
+    };
+    return [label, async () => {
+      if (!enabled()) return;
+      const listing = browser.listing;
+      const restore = listing.node.contains(document.activeElement);
+      try {
+        await commands.execute(command);
+        // Deleting the focused row can blur the listing on its next render.
+        if (restore && name === "delete" && !browser.isDisposed) {
+          await browser.model.refresh();
+          await new Promise(requestAnimationFrame);
+        }
+      } finally {
+        // Inline renaming and dialogs own focus until they finish.
+        if (restore && document.activeElement === document.body && browser.isVisible) listing.node.focus();
+      }
+    }, enabled];
+  }
   const direction = (side, label) => {
     const target = () => shell.currentWidget && neighbor(shell.currentWidget, main(), side);
     return ["Focus " + label, () => focus(target()), () => !!target()];
@@ -127,8 +150,11 @@ export function navigation(app, browser, notebooks) {
     }],
     filter: ["Focus file filter", () => { browser.showFileFilter = true; }],
     hidden: native("Toggle hidden files", "filebrowser:toggle-hidden-files"),
-    rename: native("Rename entry", "filebrowser:rename"),
-    file: native("Create file", "filebrowser:create-new-file"),
-    directory: native("Create directory", "filebrowser:create-new-directory"),
+    rename: fileAction("Rename entry", "rename", 1, 1),
+    file: fileAction("Create file", "create-new-file"),
+    directory: fileAction("Create directory", "create-new-directory"),
+    delete: fileAction("Delete selection", "delete", 1),
+    cut: fileAction("Cut selection", "cut", 1),
+    paste: fileAction("Paste here", "paste"),
   };
 }

@@ -1,7 +1,7 @@
 export const defaults = {
   activate: ["<leader> f"], focus: ["<leader> F"],
   explorer: ["<leader> e"], editor: ["<leader> i"],
-  return: ["Escape"], format: ["<leader> c f"],
+  return: ["Escape"], format: ["<leader> c f"], runningCell: ["<leader> c r"],
   palette: ["<leader> p"], path: ["<leader> o"], help: ["<leader> ?"],
   nextTab: ["g t"], previousTab: ["g T"],
   left: ["<leader> w h"], down: ["<leader> w j"],
@@ -10,10 +10,15 @@ export const defaults = {
   splitRight: ["<leader> w v"], splitBelow: ["<leader> w s"], close: ["<leader> w q"],
 };
 
+const notebook = {
+  firstCell: ["g g"], lastCell: ["G"],
+};
+
 export const listing = {
   next: ["j"], previousEntry: ["k"], parent: ["h"], open: ["l", "Enter"],
   first: ["g g"], last: ["G"], pageDown: ["Ctrl-d"], pageUp: ["Ctrl-u"],
   filter: ["/"], hidden: ["."], rename: ["r"], file: ["a"], directory: ["A"],
+  delete: ["d"], cut: ["x"], paste: ["p"],
 };
 
 const repeatable = new Set(["next", "previousEntry", "pageDown", "pageUp"]);
@@ -25,13 +30,15 @@ function conflict(a, b) {
 export function bindings({ leader = "Space", shortcuts = {} } = {}) {
   const result = [];
   // Install fixed hint sequences first so overrides cannot shadow their prefix.
-  for (const [name, keys] of Object.entries({ ...defaults, ...listing })) {
+  for (const [name, keys] of Object.entries({ ...defaults, ...notebook, ...listing })) {
     const hint = name === "activate" || name === "focus";
+    const context = Object.hasOwn(listing, name) ? "explorer"
+      : Object.hasOwn(notebook, name) ? "notebook" : "gui";
     for (const sequence of hint ? keys : shortcuts[name] ?? keys) {
       const strokes = sequence.trim().split(/\s+/).map(k => k === "<leader>" ? leader : k);
       if (!strokes[0] || (strokes.length === 1 && strokes[0] === "g")) continue;
-      if (result.some(b => conflict(b.strokes, strokes))) continue;
-      result.push({ name, strokes, hint, explorer: Object.hasOwn(listing, name) });
+      if (result.some(b => (b.context === "gui" || b.context === context) && conflict(b.strokes, strokes))) continue;
+      result.push({ name, strokes, hint, context });
     }
   }
   return result;

@@ -1,9 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-async function keyboard(settings) {
+async function keyboard(settings, context = "explorer") {
   const { sequenceHandler, bindings } = await import("../src/keys.js");
-  const keys = bindings(settings);
+  const keys = bindings(settings).filter(b => b.context === "gui" || b.context === context);
   const actions = [], layers = [];
   const handler = sequenceHandler(() => keys, name => actions.push(name), (items, index) => {
     layers.push(items.map(b => b.strokes[index]));
@@ -160,4 +160,30 @@ test("restore targets the most recent open editor and distinguishes command from
   assert.deepEqual(focused, ["cell", "edit", "file"]);
   widgets.pop().disposed.close();
   assert.equal(actions.return[2](), false);
+});
+
+test("notebook and listing motions share keys only in separate contexts", async () => {
+  const notebook = await keyboard({}, "notebook");
+  notebook.press("g", "g", "G", "g", "t", "g", "T", " ", "c", "r", "x", "p", "d");
+  assert.deepEqual(notebook.actions, ["firstCell", "lastCell", "nextTab", "previousTab", "runningCell"]);
+  const explorer = await keyboard();
+  explorer.press("x", "p", "d", { key: "d", repeat: true });
+  assert.deepEqual(explorer.actions, ["cut", "paste", "delete"]);
+  const custom = await keyboard({ shortcuts: { firstCell: ["Home"], lastCell: [], runningCell: [] } }, "notebook");
+  custom.press("g", "g", "Home", "G", " ", "c", "r");
+  assert.deepEqual(custom.actions, ["firstCell"]);
+});
+
+test("file actions require selections and allow multi-file moves and deletes", async () => {
+  const { navigation } = await import("../src/navigation.js");
+  const selection = [];
+  const actions = navigation({
+    shell: { currentChanged: { connect() {} } }, commands: { isEnabled: () => true },
+  }, { selectedItems: () => selection.values() });
+  const enabled = () => ["rename", "cut", "delete", "paste"].map(name => actions[name][2]());
+  assert.deepEqual(enabled(), [false, false, false, true]);
+  selection.push("a");
+  assert.deepEqual(enabled(), [true, true, true, true]);
+  selection.push("b");
+  assert.deepEqual(enabled(), [false, true, true, true]);
 });

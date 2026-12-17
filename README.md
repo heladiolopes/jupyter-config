@@ -196,11 +196,22 @@ changes. Users installing the binary don't need Node.js.
 
 Use the standalone `jlab-gui-hints` extension with Vim enabled or disabled.
 Press and release `Space` (the leader), then type the next key. Uppercase
-letters mean Shift. Pause for 300 ms to see available continuations in
-which-key. Press `c` for code commands or `w` for window commands. Each valid prefix
+letters in GUI Hints mappings mean Shift. Pause for 300 ms to see the current prefix and available
+keys. Press `c` for code commands or `w` for window commands. Each valid prefix
 restarts the five-second timeout. Press `Esc`, type an unmatched key,
 click or change focus to cancel. Press `Space ?` for the shortcut reference
 or search for **GUI Hints** in the command palette.
+
+In `Space ?`, search by key, command, or context. **User shortcuts** lists
+your JupyterLab Keyboard Shortcuts settings. **JupyterLab shortcuts** lists
+the remaining registered bindings, including extension defaults. Hover over
+a row to see its command ID and focus selectors. JupyterLab uses uppercase
+key names and writes Shift explicitly, so `D D` means two lowercase d presses.
+
+In notebook Command mode and the GUI, pause after the first key of a native
+sequence to see its available continuations. For example, `0` shows restart
+options, including `0 9` with the bundled settings. JupyterLab handles these
+keys with its own one-second timeout. Single-key shortcuts run immediately.
 
 These keys work in the GUI and in notebook command mode. In files and
 notebook cells, leader shortcuts also work in idle Vim Normal mode.
@@ -225,6 +236,8 @@ mode, `Explorer`, `Terminal` or `GUI`.
 | `Space e` / `Space i` | Focus the file explorer / editor or active notebook cell in edit mode |
 | `Esc` | From GUI controls or the explorer, return to the file editor or notebook in Command mode |
 | `Space c f` | Format the current Python file or Python code cells |
+| `Space c r` | Jump to the running cell in the active notebook |
+| `gg` / `G` | First / last cell in notebook Command mode |
 | `Space p` / `Space o` | Open the command palette / path dialog |
 | `gt` / `gT` | Next / previous tab |
 | `Space wh` / `wj` / `wk` / `wl` | After Space, focus the panel left / below / above / right |
@@ -250,6 +263,11 @@ bundled Python settings run Ruff fixes (import sorting by default) followed
 by Ruff formatting. The shortcut leaves saving to you. The existing notebook
 `F` shortcut is unchanged.
 
+`Space c r` (`runningCell`) centers the cell currently executing in the active
+notebook and switches to Command mode. Queued cells are skipped. If no cell
+is running, focus and selection stay put. Remap notebook `gg` and `G` with
+`firstCell` and `lastCell`. In Vim Normal mode these motions stay inside the cell.
+
 ### File explorer
 
 These shortcuts apply while the directory listing has focus.
@@ -263,6 +281,13 @@ These shortcuts apply while the directory listing has focus.
 | `/` / `.` | Focus the filter / toggle hidden files |
 | `r` | Rename selection |
 | `a` / `A` | Create file / directory |
+| `d` | Delete selected entries after confirmation |
+| `x` / `p` | Cut selected entries / paste into the current directory |
+
+To move files, select them, press `x`, navigate to the destination with
+`h`, `j`, `k` and `l`, then press `p`. The action names are `cut`, `paste`
+and `delete`. When creating or renaming an entry, type the name and press
+`Enter` to finish.
 
 ### Configure and install
 

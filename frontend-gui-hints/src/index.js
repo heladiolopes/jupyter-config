@@ -1,13 +1,17 @@
 import { ICommandPalette } from "@jupyterlab/apputils";
 import { IDefaultFileBrowser } from "@jupyterlab/filebrowser";
 import { INotebookTracker } from "@jupyterlab/notebook";
-import { ISettingRegistry } from "@jupyterlab/settingregistry";
+import { ISettingRegistry, SettingRegistry } from "@jupyterlab/settingregistry";
 import { IStatusBar } from "@jupyterlab/statusbar";
+import { CommandRegistry } from "@lumino/commands";
+import { Selector } from "@lumino/domutils";
+import { nativeHints, shortcuts } from "./shortcuts.js";
 import { startSession } from "./controller.js";
 import { formatAction } from "./format.js";
 import { bindings, sequenceHandler } from "./keys.js";
 import { modeIndicator, vimState } from "./mode.js";
 import { navigation } from "./navigation.js";
+import { notebookActions } from "./notebook.js";
 import { overlay, reference } from "./overlay.js";
 import { discover, runTarget, scope } from "./targets.js";
 
@@ -30,12 +34,23 @@ export default {
       stop = startSession(window, discover(focusOnly, notebooks), overlay, runTarget,
         () => { stop = undefined; });
     }
+    let user = [];
+    registry.load("@jupyterlab/shortcuts-extension:shortcuts").then(settings => {
+      const update = () => { user = SettingRegistry.reconcileShortcuts([], settings.user.shortcuts ?? []); };
+      update();
+      settings.changed.connect(update);
+    }).catch(console.error);
+    function help() {
+      const native = shortcuts(app.commands, user, CommandRegistry);
+      reference([...keys.filter(enabled), ...native], 0, actions, true);
+    }
     const actions = {
       ...navigation(app, browser, notebooks),
+      ...notebookActions(app.shell, notebooks),
       format: formatAction(app, notebooks),
       activate: ["Show Hints to Activate", () => hints(false)],
       focus: ["Show Hints to Focus", () => hints(true)],
-      help: ["Show shortcuts", () => { reference(keys.filter(enabled), 0, actions, true); }],
+      help: ["Show shortcuts", help],
     };
     for (const [name, [label, execute, isEnabled]] of Object.entries(actions)) {
       const command = commandId(name);
@@ -45,7 +60,7 @@ export default {
     const handler = sequenceHandler((target, key) => {
       if (target.closest?.(".cm-content") && !target.closest(".jp-Terminal,input,textarea,select")) {
         if (key !== leader || !vimState(target).idle || scope() !== document.body) return [];
-        return keys.filter(b => !b.explorer && b.strokes[0] === leader);
+        return keys.filter(b => b.context === "gui" && b.strokes[0] === leader);
       }
       if (target.closest?.(typing) || target.isContentEditable) return [];
       const scoped = scope() !== document.body;
@@ -54,17 +69,25 @@ export default {
       return keys.filter(b => {
         if (scoped) return b.hint;
         if (b.name === "return") return !inNotebook && b.strokes[0] === key && enabled(b);
-        return !b.explorer || explorer;
+        if (b.context === "explorer") return explorer;
+        if (b.context === "notebook") return inNotebook && enabled(b);
+        return true;
       });
     }, name => {
       const command = commandId(name);
       if (app.commands.isEnabled(command)) void app.commands.execute(command);
     }, (matches, index) => reference(matches.filter(enabled), index, actions), () => timeout);
+    const native = nativeHints(app.commands, CommandRegistry, Selector.calculateSpecificity, reference);
     window.addEventListener("keydown", event => {
-      if (!stop) handler.keydown(event);
+      if (stop) return;
+      handler.keydown(event);
+      if (event.defaultPrevented || event.target.closest?.(typing) || event.target.isContentEditable || scope() !== document.body) {
+        native.cancel();
+      } else native.keydown(event);
     }, true);
     for (const type of ["blur", "focusout", "pointerdown"]) {
       window.addEventListener(type, handler.cancel, true);
+      window.addEventListener(type, native.cancel, true);
     }
     registry.load(id).then(settings => {
       function update() {
