@@ -30,6 +30,7 @@ test('stdin parses jlab output without retaining the token in the destination', 
   assert.equal(config.server.cwd, '/d/project');
   assert.deepEqual(config.browser.auth_origins, ['https://sso']);
   assert.deepEqual(config.server.command, []);
+  assert.equal(config.server.local_root, '');
   const intercept = firstRequest(override);
   const handle = (url, resourceType = 'mainFrame') => {
     let result;
@@ -57,6 +58,26 @@ test('configuration rejects unsafe URLs, credentials and invalid values without 
   }
   assert.throws(() => connection('https://host/lab?token=a&token=b', true));
   assert.throws(() => connection('https://host/lab?token=a%0d%0aheader', true));
+});
+
+test('local HTML roots are scoped to loopback connections and follow jlab url through stdin', async () => {
+  const root = '/my project';
+  const config = 'server.local_root="' + root + '"';
+  assert.equal(parseConfig(config, '/config').server.local_root, root);
+  assert.equal(parseConfig(config + '\nserver.url="https://lab.example/lab"', '/config').server.local_root, '');
+  const local = connection('http://localhost:8888/lab');
+  assert.equal(parseConfig(config, '/config', local).server.local_root, '');
+  assert.equal(parseConfig(config, '/config', local, root).server.local_root, root);
+  assert.equal(parseConfig(config, '/config', connection('https://remote/lab'), root).server.local_root, '');
+  const piped = await readURL(Readable.from(['http://localhost:8888/lab\nRo', 'ot: /project with spaces\n']));
+  assert.equal(parseConfig(config, '/config', piped).server.local_root, '/project with spaces');
+  assert.equal(parseConfig(config, '/config', piped, root).server.local_root, root);
+  const urlOnly = await readURL(Readable.from(['http://localhost:8888/lab\n']));
+  assert.equal(parseConfig(config, '/config', urlOnly).server.local_root, '');
+  assert.equal(options(['--url-stdin', '--local-root', root])['local-root'], root);
+  assert.throws(() => options(['--local-root', root]));
+  assert.throws(() => options(['--url-stdin', '--local-root', 'relative']));
+  assert.throws(() => parseConfig('server.local_root="relative"', '/config'));
 });
 
 test('navigation uses parsed origins, blocks arbitrary protocols and scopes permissions', () => {

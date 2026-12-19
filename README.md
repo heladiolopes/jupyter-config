@@ -281,6 +281,10 @@ The picker uses the explorer's file icons. Cycle panels and filters in either
 direction while keeping the search field focused. You can also click a panel,
 filter, or result. Remap the picker with the `picker` action.
 
+In a local JLab Desktop session, picking an HTML file from either source opens
+its absolute `file://` URL in your browser. In browser mode, the picker opens
+Jupyter's file URL in a new tab.
+
 | Picker keys | Action |
 | --- | --- |
 | `Tab` or `Ctrl+L` | Next panel |

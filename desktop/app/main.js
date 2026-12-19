@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, screen, session, shell } from 'electron';
 import { join } from 'node:path';
 import { loadConfig, name, options, paths, usage } from './config.js';
+import { labPath, openInBrowser, registerLocalHTML } from './html.js';
 import { navigation, secureSession } from './navigation.js';
 import { startServer } from './server.js';
 import { windowState } from './window.js';
@@ -35,21 +36,24 @@ function showError(message) {
   dialog.showErrorBox(name, message);
 }
 
-function openWindow({ window: preferences, browser, target }) {
+function openWindow({ window: preferences, server, browser, target }) {
   const platform = app.commandLine.getSwitchValue('ozone-platform');
   const wayland = process.platform === 'linux' &&
     (platform === 'wayland' || (platform !== 'x11' && process.env.XDG_SESSION_TYPE === 'wayland'));
   const state = windowState(paths().state, preferences, screen, wayland);
   const memory = session.fromPartition('jlab', { cache: false });
+  const localHTML = server.local_root && labPath(target.url);
   secureSession(memory, target);
   win = new BrowserWindow({
     ...state.bounds, title: name, icon, show: false,
     webPreferences: {
       session: memory, nodeIntegration: false, contextIsolation: true, sandbox: true,
       webSecurity: true, webviewTag: false, devTools: browser.devtools, spellcheck: browser.spellcheck,
+      ...(localHTML && { preload: join(import.meta.dirname, 'preload.cjs') }),
     },
   });
   const contents = win.webContents;
+  if (localHTML) registerLocalHTML(contents, target.url, server.local_root, url => openInBrowser(app, url));
   contents.setUserAgent(contents.getUserAgent() + ' JLabDesktop/1');
   if (process.platform !== 'darwin') contents.setIgnoreMenuShortcuts(true);
   const origins = new Set([target.url.origin, ...browser.auth_origins]);

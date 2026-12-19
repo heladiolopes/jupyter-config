@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
 import { launch, temporary } from './fixture.js';
 
 const python = process.env.JLAB_TEST_PYTHON || 'python3';
@@ -206,6 +208,133 @@ test('a managed JupyterLab instance runs the project extensions and saves a real
   await testTerminal(t, page, files, 'ws:');
   await application.close();
   await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1500) }));
+});
+
+test('local HTML opens in the default browser and stays editable in Lab', {
+  timeout: 90000, skip: process.platform !== 'linux',
+}, async t => {
+  const dir = temporary(t);
+  const files = join(dir, 'files');
+  const repo = resolve(import.meta.dirname, '../..');
+  const name = 'Report #1%.HTM';
+  const file = join(files, 'nested', name);
+  const legacy = 'nested/legacy.html';
+  mkdirSync(join(files, 'nested'), { recursive: true });
+  writeFileSync(file, '<h1>Local report</h1>');
+  writeFileSync(join(files, legacy), '<h1>Previously viewed report</h1>');
+  cpSync(join(repo, '_extensions'), join(dir, 'data/labextensions'), { recursive: true });
+
+  const bin = join(dir, 'bin');
+  const log = join(dir, 'browser.log');
+  mkdirSync(bin);
+  writeFileSync(log, '');
+  writeFileSync(join(bin, 'xdg-mime'), '#!/bin/sh\nprintf "test-browser.desktop\\n"\n', { mode: 0o700 });
+  writeFileSync(join(bin, 'gtk-launch'),
+    '#!/bin/sh\ntest "$1" = "--" && test "$2" = "test-browser.desktop" || exit 1\nprintf "%s\\n" "$3" >> "$JLAB_BROWSER_LOG"\n',
+    { mode: 0o700 });
+
+  const port = await freePort();
+  const url = 'http://127.0.0.1:' + port + '/lab';
+  const command = [python, '-m', 'jupyterlab', '--no-browser', '--ip=127.0.0.1', '--port=' + port,
+    '--ServerApp.port_retries=0', '--LabApp.expose_app_in_browser=True'];
+  const config = '[server]\nurl=' + JSON.stringify(url) + '\ncommand=' + JSON.stringify(command) +
+    '\ncwd=' + JSON.stringify(files) + '\nlocal_root=' + JSON.stringify(files);
+  const { application, page } = await launch(t, config, {
+    PATH: bin + delimiter + process.env.PATH, JLAB_BROWSER_LOG: log,
+    JUPYTER_PATH: join(dir, 'data'), JUPYTER_DATA_DIR: join(dir, 'data'),
+    JUPYTER_RUNTIME_DIR: join(dir, 'runtime'), JUPYTER_CONFIG_DIR: join(dir, 'config'),
+  });
+  await page.waitForFunction(() => window.jupyterapp?.commands.hasCommand('jlab-gui-hints:picker'));
+  await page.evaluate(() => window.jupyterapp.restored);
+  const listing = page.locator('.jp-DirListing');
+  await listing.getByText('nested', { exact: true }).dblclick();
+  const row = listing.locator('.jp-DirListing-item').filter({ hasText: name });
+  const expected = pathToFileURL(realpathSync(file)).href;
+  async function expectOpens(count) {
+    await t.waitFor(() => assert.equal(readFileSync(log, 'utf8'), (expected + '\n').repeat(count)));
+    assert.equal(await page.locator('.lm-TabBar-tab').filter({ hasText: name }).count(), 0);
+  }
+  await row.dblclick();
+  await expectOpens(1);
+  await row.click();
+  await page.keyboard.press('Enter');
+  await expectOpens(2);
+  await page.evaluate(path => window.jupyterapp.commands.execute('filebrowser:open-path', { path })
+    .then(() => undefined), '/nested/' + name);
+  await expectOpens(3);
+
+  await page.evaluate(() => window.jupyterapp.commands.execute('jlab-gui-hints:picker').then(() => undefined));
+  const picker = page.locator('.jlab-picker');
+  await picker.getByRole('button', { name: 'Workspace' }).click();
+  await picker.getByRole('option').filter({ hasText: name }).click();
+  await picker.waitFor({ state: 'detached' });
+  await expectOpens(4);
+
+  await row.click({ button: 'right' });
+  const labels = page.locator('.lm-Menu-itemLabel');
+  await labels.getByText('Open With', { exact: true }).hover();
+  await labels.getByText('Editor', { exact: true }).click();
+  await page.locator('.jp-FileEditor .cm-content').filter({ hasText: 'Local report' }).waitFor();
+  assert.equal(readFileSync(log, 'utf8'), (expected + '\n').repeat(4));
+
+  async function openViewer(lab) {
+    await lab.evaluate(path => window.jupyterapp.commands.execute('docmanager:open', {
+      path, factory: 'HTML Viewer',
+    }).then(widget => widget.context.ready), legacy);
+    await lab.locator('.jp-HTMLViewer').waitFor();
+  }
+  async function openFromPicker(lab, filename, workspace = false) {
+    await lab.evaluate(() => window.jupyterapp.commands.execute('jlab-gui-hints:picker').then(() => undefined));
+    const dialog = lab.locator('.jlab-picker');
+    if (workspace) await dialog.getByRole('button', { name: 'Workspace' }).click();
+    await dialog.getByRole('combobox').fill(filename);
+    await dialog.getByRole('option').filter({ hasText: filename }).waitFor();
+    await lab.keyboard.press('Enter');
+    await dialog.waitFor({ state: 'detached' });
+  }
+
+  await openViewer(page);
+  await openFromPicker(page, 'legacy.html');
+  assert.equal(await page.locator('.jp-HTMLViewer').count(), 1);
+  await page.locator('.lm-TabBar-tab').filter({ hasText: 'legacy.html' }).locator('.lm-TabBar-tabCloseIcon').click();
+  await page.locator('.jp-HTMLViewer').waitFor({ state: 'detached' });
+  await openFromPicker(page, 'legacy.html');
+  await t.waitFor(() => assert.equal(readFileSync(log, 'utf8'),
+    (expected + '\n').repeat(4) + (pathToFileURL(realpathSync(join(files, legacy))).href + '\n').repeat(2)));
+  assert.equal(await page.locator('.jp-HTMLViewer').count(), 0);
+
+  const executablePath = process.env.JLAB_TEST_BROWSER_EXECUTABLE || chromium.executablePath();
+  await t.test('browser picker uses Jupyter file URLs for open and workspace HTML', {
+    skip: !existsSync(executablePath),
+  }, async t => {
+    const browser = await chromium.launch({ executablePath });
+    t.after(() => browser.close());
+    const context = await browser.newContext();
+    const cookies = await application.evaluate(({ BrowserWindow }, url) =>
+      BrowserWindow.getAllWindows()[0].webContents.session.cookies.get({ url }), url);
+    await context.addCookies(cookies.map(({ name, value, path, domain, httpOnly, secure }) =>
+      ({ name, value, path, domain, httpOnly, secure })));
+    const lab = await context.newPage();
+    await lab.goto(url);
+    assert.equal(new URL(lab.url()).pathname, '/lab');
+    await lab.waitForFunction(() => window.jupyterapp?.commands.hasCommand('jlab-gui-hints:picker'));
+    await lab.evaluate(() => window.jupyterapp.restored);
+    await openViewer(lab);
+    const expectedFiles = [
+      ['legacy.html', false, '/files/nested/legacy.html', 'Previously viewed report'],
+      [name, true, '/files/nested/Report%20%231%25.HTM', 'Local report'],
+    ];
+    for (const [filename, workspace, pathname, title] of expectedFiles) {
+      const popup = context.waitForEvent('page');
+      await openFromPicker(lab, filename, workspace);
+      const tab = await popup;
+      await tab.getByRole('heading', { name: title }).waitFor();
+      assert.equal(new URL(tab.url()).pathname, pathname);
+      assert.equal(await tab.evaluate(() => window.opener === null), true);
+      await tab.close();
+    }
+    assert.equal(new URL(lab.url()).pathname, '/lab');
+  });
 });
 
 test('password login, file operations and leaving an external Jupyter server running', { timeout: 90000 }, async t => {

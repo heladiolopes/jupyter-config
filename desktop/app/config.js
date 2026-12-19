@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import toml from './smol-toml.cjs';
 
 export const name = 'JLab Desktop';
-export const usage = 'Usage: jlab-desktop [--config PATH | --url-stdin] [--help] [--version]';
+export const usage = 'Usage: jlab-desktop [--config PATH | --url-stdin [--local-root PATH]] [--help] [--version]';
 
 export function paths(platform = process.platform, env = process.env, home = homedir()) {
   const xdg = (key, fallback) => join(isAbsolute(env[key] || '') ? env[key] : join(home, fallback), 'jlab-desktop');
@@ -20,11 +20,14 @@ export function options(args) {
   try {
     const { values } = parseArgs({ args, options: {
       config: { type: 'string' },
-      'url-stdin': { type: 'boolean' },
+      'url-stdin': { type: 'boolean' }, 'local-root': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     } });
     if (values.config === '' || (values.config && values['url-stdin'])) throw new Error();
+    if (values['local-root'] !== undefined && (!values['url-stdin'] || !validLocalRoot(values['local-root']))) {
+      throw new Error();
+    }
     return values;
   } catch {
     throw new Error(usage);
@@ -56,6 +59,14 @@ export function connection(value, fromStdin = false) {
   return { url, token };
 }
 
+export function isLoopback(url) {
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+}
+
+function validLocalRoot(path) {
+  return isAbsolute(path) && !path.includes('\0');
+}
+
 // jlab url prints the URL followed by a separate "Root: ..." line.
 export async function readURL(stream) {
   let text = '';
@@ -63,18 +74,26 @@ export async function readURL(stream) {
   for await (const chunk of stream) {
     text += chunk;
     if (text.length > 65536) throw new Error('URL input is too long.');
-    if (text.includes('\n')) break;
+    const firstLine = text.indexOf('\n');
+    if (firstLine >= 0 && (stream.isTTY || text.includes('\n', firstLine + 1))) break;
   }
-  return connection(text.split('\n', 1)[0].trim(), true);
+  const [address, rootLine] = text.split('\n', 2);
+  const target = connection(address.trim(), true);
+  const root = rootLine?.startsWith('Root: ') && rootLine.slice(6).replace(/\r$/, '');
+  if (isLoopback(target.url) && root && validLocalRoot(root)) target.localRoot = root;
+  return target;
 }
 
 const defaults = {
-  server: { url: 'http://127.0.0.1:8888/lab', startup_timeout: 30, shutdown_timeout: 10, command: [], cwd: '' },
+  server: {
+    url: 'http://127.0.0.1:8888/lab', startup_timeout: 30, shutdown_timeout: 10,
+    command: [], cwd: '', local_root: '',
+  },
   window: { width: 1440, height: 900, remember_size: true, remember_position: true },
   browser: { spellcheck: false, devtools: false, auth_origins: [] },
 };
 
-export function parseConfig(text, path, override) {
+export function parseConfig(text, path, override, localRoot) {
   let input;
   try {
     input = toml.parse(text);
@@ -105,13 +124,20 @@ export function parseConfig(text, path, override) {
   }
   if (server.command.length && !server.command[0]) throw new Error('Provide a server executable.');
   if (server.cwd) server.cwd = resolve(dirname(path), server.cwd);
+  if (server.local_root && !validLocalRoot(server.local_root)) {
+    throw new Error('Use an absolute path for server.local_root.');
+  }
   browser.auth_origins = browser.auth_origins.map(value => {
     const url = webURL(value);
     if (url.pathname !== '/' || url.search || url.hash) throw new Error('Use origins without paths in browser.auth_origins.');
     return url.origin;
   });
-  // An explicit input URL is always externally managed.
-  if (override) server.command = [];
+  // Match an explicit input URL only with a root supplied alongside it.
+  if (override) {
+    server.command = [];
+    server.local_root = localRoot || override.localRoot || '';
+  }
+  if (!isLoopback((override || target).url)) server.local_root = '';
   return { ...config, target: override || target };
 }
 
@@ -124,5 +150,5 @@ export async function loadConfig(args) {
     if (args.config || error.code !== 'ENOENT') throw new Error('Unable to read desktop configuration at ' + path);
     text = '';
   }
-  return parseConfig(text, path, args['url-stdin'] ? await readURL(process.stdin) : undefined);
+  return parseConfig(text, path, args['url-stdin'] ? await readURL(process.stdin) : undefined, args['local-root']);
 }

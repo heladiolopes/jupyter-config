@@ -31,3 +31,29 @@ test("desktop dispatch respects focus, repeat and overrides", async () => {
   press("Ctrl L", null, false, custom);
   assert.equal(calls.at(-1), "launcher:create");
 });
+
+test("default HTML opens use the Desktop bridge while explicit editors and other drives stay in Lab", async () => {
+  const { installHTMLBrowserOpen } = await import("../src/html.js");
+  const requests = [];
+  const contents = {
+    driveName: path => path.startsWith("remote:") ? "remote" : "",
+    localPath: path => path.replace(/^\//, ""),
+  };
+  const documents = {
+    open: (path, factory) => [path, factory],
+    openOrReveal: (path, factory) => [path, factory],
+  };
+  const original = documents.open;
+  assert.equal(installHTMLBrowserOpen(documents, contents, undefined, assert.fail), undefined);
+  assert.equal(documents.open, original);
+  const openHTML = installHTMLBrowserOpen(documents, contents, {
+    async openLocalHTML(path) { requests.push(path); },
+  }, assert.fail);
+  assert.equal(documents.open("/nested/Report.HTM"), undefined);
+  assert.equal(documents.openOrReveal("nested/page.html", "default"), undefined);
+  assert.deepEqual(documents.openOrReveal("nested/page.html", "Editor"), ["nested/page.html", "Editor"]);
+  assert.deepEqual(documents.open("remote:page.html"), ["remote:page.html", undefined]);
+  assert.deepEqual(documents.open("notes.txt"), ["notes.txt", undefined]);
+  await openHTML("nested/picker.html");
+  assert.deepEqual(requests, ["nested/Report.HTM", "nested/page.html", "nested/picker.html"]);
+});

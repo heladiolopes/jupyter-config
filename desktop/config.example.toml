@@ -2,6 +2,8 @@
 url = "http://127.0.0.1:8888/lab"
 startup_timeout = 30
 shutdown_timeout = 10
+# Optional. Map a loopback JupyterLab server to its absolute filesystem root.
+# local_root = "/absolute/path/to/project"
 
 # Optional. Start a foreground server only for standalone connections.
 # Use an absolute executable path when launching from a desktop environment.

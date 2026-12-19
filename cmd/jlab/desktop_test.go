@@ -76,6 +76,8 @@ test -f "$1/app/smol-toml.cjs"
 test -f "$1/package.json"
 echo "$@"
 if test "$2" = "--url-stdin"; then
+  test "$3" = "--local-root"
+  test -d "$4"
   read -r input
   test "$input" = "`+origin.URL+`/lab?token=test-secret"
 fi
@@ -86,7 +88,7 @@ fi
 			cwd = t.TempDir()
 		}
 		got := testCLI(t, cwd, true, append([]string{"desktop"}, args...)...)
-		if strings.Contains(got, meta.Token) || !strings.Contains(got, "--url-stdin") {
+		if strings.Contains(got, meta.Token) || !strings.Contains(got, "--url-stdin --local-root "+root) {
 			t.Fatal("invalid session handoff")
 		}
 	}

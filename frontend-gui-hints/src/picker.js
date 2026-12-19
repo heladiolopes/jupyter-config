@@ -100,7 +100,7 @@ export function initialSelection(files, current) {
   return Math.max(0, files.findIndex(file => file.widget !== current));
 }
 
-export function showPicker(app, browser, documents, recents, recent, renderFileIcon) {
+export function showPicker(app, browser, documents, recents, recent, renderFileIcon, openHTML) {
   if (document.querySelector(".jlab-picker")) return;
   const dialog = document.createElement("dialog");
   dialog.className = "jlab-picker";
@@ -271,7 +271,14 @@ export function showPicker(app, browser, documents, recents, recent, renderFileI
   async function open(file) {
     if (!file || opening) return;
     opening = true;
+    let external;
     try {
+      external = openHTML?.(file.path, session.signal);
+      if (external) {
+        await external;
+        if (!session.signal.aborted) close();
+        return;
+      }
       const widget = file.widget ?? opened().find(item => item.path === file.path)?.widget;
       if (widget && !widget.isDisposed) {
         close();
@@ -290,7 +297,7 @@ export function showPicker(app, browser, documents, recents, recent, renderFileI
         workspace = workspace?.filter(item => item.path !== file.path);
         refresh();
         status.textContent = "File no longer exists";
-      } else status.textContent = "Could not open " + file.path;
+      } else status.textContent = external ? error.message : "Could not open " + file.path;
     } finally {
       opening = false;
     }

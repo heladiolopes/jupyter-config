@@ -69,3 +69,37 @@ test("closing ignores pending responses and stops traversal", async () => {
   };
   await scanWorkspace({ get }, "", false, session.signal, () => assert.fail("late update"));
 });
+
+test("browser HTML opens reserve a tab before checking the file and close it on failure", async () => {
+  const { browserPickerOpen } = await import("../src/html.js");
+  const events = [];
+  const tab = {
+    location: { replace: url => events.push(url) },
+    close: () => events.push("closed"),
+  };
+  const contents = {
+    driveName: () => "",
+    localPath: path => path,
+    async get(path) {
+      events.push("get");
+      if (path === "missing.html") throw new Error("missing");
+      return { type: "file" };
+    },
+  };
+  const fileURL = path => "/files/" + encodeURIComponent(path);
+  const openHTML = browserPickerOpen(contents, () => {
+    events.push("popup");
+    return tab;
+  }, fileURL);
+  const { signal } = new AbortController();
+  assert.equal(openHTML("test.ipynb", signal), undefined);
+  const opening = openHTML("report #1.htm", signal);
+  assert.deepEqual(events, ["popup", "get"]);
+  await opening;
+  assert.equal(tab.opener, null);
+  assert.equal(events.at(-1), "/files/report%20%231.htm");
+  await assert.rejects(openHTML("missing.html", signal), /missing/);
+  assert.equal(events.at(-1), "closed");
+  const blocked = browserPickerOpen(contents, () => null, fileURL);
+  await assert.rejects(blocked("test.html", signal), /Allow pop-ups/);
+});

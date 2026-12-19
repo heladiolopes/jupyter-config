@@ -1,7 +1,7 @@
-import { PageConfig } from "@jupyterlab/coreutils";
+import { PageConfig, URLExt } from "@jupyterlab/coreutils";
 import { IDocumentManager, IRecentsManager } from "@jupyterlab/docmanager";
 import { desktopBindings } from "./desktop.js";
-import { Clipboard, ICommandPalette } from "@jupyterlab/apputils";
+import { Clipboard, ICommandPalette, Notification } from "@jupyterlab/apputils";
 import { IDefaultFileBrowser } from "@jupyterlab/filebrowser";
 import { INotebookTracker } from "@jupyterlab/notebook";
 import { ISettingRegistry, SettingRegistry } from "@jupyterlab/settingregistry";
@@ -12,6 +12,7 @@ import { Selector } from "@lumino/domutils";
 import { nativeHints, shortcuts } from "./shortcuts.js";
 import { startSession } from "./controller.js";
 import { formatAction } from "./format.js";
+import { browserPickerOpen, installHTMLBrowserOpen } from "./html.js";
 import { bindings, sequenceHandler } from "./keys.js";
 import { modeIndicator, vimState } from "./mode.js";
 import { navigation } from "./navigation.js";
@@ -31,6 +32,14 @@ export default {
   optional: [ICommandPalette, INotebookTracker, IStatusBar, IRecentsManager],
   activate(app, browser, registry, documents, palette, notebooks, statusBar, recents) {
     if (statusBar) modeIndicator(app.shell, browser, notebooks, statusBar);
+    const contents = app.serviceManager.contents;
+    const isDesktop = navigator.userAgent.includes(" JLabDesktop/1");
+    const openDesktopHTML = installHTMLBrowserOpen(documents, contents, window.jlabDesktop,
+      message => Notification.error(message));
+    const openPickerHTML = isDesktop
+      ? openDesktopHTML && (path => openDesktopHTML(path))
+      : browserPickerOpen(contents, () => window.open("about:blank", "_blank"),
+        path => new URL(URLExt.join(PageConfig.getBaseUrl(), "files", URLExt.encodeParts(path)), window.location.href).href);
     let leader = "Space", timeout = 5000;
     const enabled = b => app.commands.isEnabled(commandId(b.name));
     let stop, keys = bindings();
@@ -75,7 +84,7 @@ export default {
       copyRelativePath: copyPath("Copy Relative File Path", false),
       copyAbsolutePath: copyPath("Copy Absolute File Path", true),
       ...navigation(app, browser, notebooks, documents,
-        recent => showPicker(app, browser, documents, recents, recent, renderFileIcon)),
+        recent => showPicker(app, browser, documents, recents, recent, renderFileIcon, openPickerHTML)),
       ...notebookActions(app.shell, notebooks),
       format: formatAction(app, notebooks),
       activate: ["Show Hints to Activate", () => hints(false)],
@@ -128,7 +137,7 @@ export default {
       function update() {
         handler.cancel();
         keys = bindings(settings.composite);
-        if (navigator.userAgent.includes(" JLabDesktop/1")) {
+        if (isDesktop) {
           desktop = desktopBindings(app.commands, CommandRegistry, settings.composite.desktopShortcuts);
         }
         leader = settings.composite.leader ?? "Space";

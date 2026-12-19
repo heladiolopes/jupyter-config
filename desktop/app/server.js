@@ -3,10 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isLoopback } from './config.js';
 
 async function checkPort(url) {
   const host = url.hostname === '[::1]' ? '::1' : url.hostname;
-  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
+  if (!isLoopback(url)) {
     throw new Error('A managed server requires a loopback URL.');
   }
   const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));

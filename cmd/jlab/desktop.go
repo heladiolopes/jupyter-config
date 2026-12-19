@@ -83,6 +83,7 @@ func (a app) desktop(ctx context.Context, name, config string, stdin bool) error
 		}
 		// os/exec copies a non-file Reader through a private pipe.
 		input = strings.NewReader(project.address() + "/lab?token=" + url.QueryEscape(project.Token) + "\n")
+		args = append(args, "--local-root", project.Root)
 	}
 	cmd := exec.CommandContext(ctx, binary, append([]string{application}, args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, a.out, a.err

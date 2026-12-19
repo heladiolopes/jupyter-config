@@ -134,6 +134,21 @@ group and escalates to SIGKILL after the timeout in seconds if the foreground
 process is still alive. A forced application or OS crash may prevent cleanup.
 For background launchers such as `jlab start`, use the existing-session commands.
 
+## Open local HTML in the browser
+
+When you launch a project with `jlab desktop`, opening an `.html` or `.htm`
+file opens its absolute `file://` URL in your default browser. The browser
+chooses a tab or window, and relative references to nearby files still work.
+Use **Open With → Editor** to edit the source in JupyterLab.
+
+For a standalone app connected to a loopback server, set `server.local_root`
+to the absolute path of the Jupyter server's file root. Both
+`jlab url | jlab desktop --url-stdin` and `jlab url | jlab-desktop --url-stdin`
+use the project root printed by `jlab url`. When piping just a URL to the
+standalone app, specify `--local-root /absolute/path/to/project`.
+On Linux, browser launch uses `xdg-mime` and `gtk-launch`. On macOS, it uses
+the default web browser registered with the system.
+
 ## Desktop shortcuts
 
 With the bundled GUI Hints extension, press `Space ?` to search shortcuts.
