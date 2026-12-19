@@ -4,7 +4,7 @@ const webpack = require("webpack");
 const pkg = require("./package.json");
 
 const output = path.resolve(__dirname, "..", "_extensions", pkg.name);
-const provided = ["@lumino/commands", "@lumino/domutils", "@jupyterlab/statusbar", "@lumino/widgets", "@jupyterlab/apputils", "@jupyterlab/notebook", "@jupyterlab/filebrowser", "@jupyterlab/settingregistry"];
+const provided = ["@jupyterlab/coreutils", "@jupyterlab/docmanager", "@lumino/commands", "@lumino/domutils", "@jupyterlab/statusbar", "@lumino/widgets", "@jupyterlab/apputils", "@jupyterlab/notebook", "@jupyterlab/filebrowser", "@jupyterlab/settingregistry"];
 const shared = Object.fromEntries(provided.map(name => [name, {
   import: false,
   requiredVersion: false,

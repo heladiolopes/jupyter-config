@@ -259,11 +259,15 @@ mode, `Explorer`, `Terminal` or `GUI`.
 | `Space c r` | Jump to the running cell in the active notebook |
 | `gg` / `G` | First / last cell in notebook Command mode |
 | `Space p` / `Space o` | Open the command palette / path dialog |
+| `Space y p` / `Space y P` | Copy the active file path relative to the Jupyter server root / as an absolute path on the server |
 | `gt` / `gT` | Next / previous tab |
 | `Space wh` / `wj` / `wk` / `wl` | After Space, focus the panel left / below / above / right |
 | `Space ww` / `Space wp` | Cycle tab bars / return to the previous main widget |
 | `Space wv` / `Space ws` | Split the active tab right / below (requires multiple tabs in that panel) |
 | `Space wq` | Close the active tab with JupyterLab's usual save prompt |
+
+The path shortcuts use the active document, including notebooks. For a remote
+connection, the absolute path is on the server.
 
 Type a hint label using `asdfghjkl`. `Backspace` undoes a letter. `Esc`,
 scrolling, resizing, clicking, leaving the window or an unmatched key cancels.

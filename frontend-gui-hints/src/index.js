@@ -1,5 +1,7 @@
+import { PageConfig } from "@jupyterlab/coreutils";
+import { IDocumentManager } from "@jupyterlab/docmanager";
 import { desktopBindings } from "./desktop.js";
-import { ICommandPalette } from "@jupyterlab/apputils";
+import { Clipboard, ICommandPalette } from "@jupyterlab/apputils";
 import { IDefaultFileBrowser } from "@jupyterlab/filebrowser";
 import { INotebookTracker } from "@jupyterlab/notebook";
 import { ISettingRegistry, SettingRegistry } from "@jupyterlab/settingregistry";
@@ -23,9 +25,9 @@ const typing = "input,textarea,select,[contenteditable=true],[contenteditable=''
 export default {
   id,
   autoStart: true,
-  requires: [IDefaultFileBrowser, ISettingRegistry],
+  requires: [IDefaultFileBrowser, ISettingRegistry, IDocumentManager],
   optional: [ICommandPalette, INotebookTracker, IStatusBar],
-  activate(app, browser, registry, palette, notebooks, statusBar) {
+  activate(app, browser, registry, documents, palette, notebooks, statusBar) {
     if (statusBar) modeIndicator(app.shell, browser, notebooks, statusBar);
     let leader = "Space", timeout = 5000;
     const enabled = b => app.commands.isEnabled(commandId(b.name));
@@ -46,7 +48,22 @@ export default {
       const native = shortcuts(app.commands, user, CommandRegistry);
       reference([...keys.filter(enabled), ...(desktop?.rows() ?? []), ...native], 0, actions, true);
     }
+    function currentPath(absolute) {
+      const widget = app.shell.currentWidget;
+      const path = widget && documents.contextForWidget(widget)?.path;
+      if (!path || app.serviceManager.contents.driveName(path)) return;
+      if (!absolute) return path;
+      const root = PageConfig.getOption("serverRoot");
+      if (!/^(\/|[A-Za-z]:\/)/.test(root)) return;
+      return root.replace(/\/+$/, "") + "/" + path;
+    }
+    const copyPath = (label, absolute) => [label, () => {
+      const path = currentPath(absolute);
+      if (path) Clipboard.copyToSystem(path);
+    }, () => !!currentPath(absolute)];
     const actions = {
+      copyRelativePath: copyPath("Copy Relative File Path", false),
+      copyAbsolutePath: copyPath("Copy Absolute File Path", true),
       ...navigation(app, browser, notebooks),
       ...notebookActions(app.shell, notebooks),
       format: formatAction(app, notebooks),

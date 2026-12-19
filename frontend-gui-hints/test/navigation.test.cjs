@@ -187,3 +187,11 @@ test("file actions require selections and allow multi-file moves and deletes", a
   selection.push("b");
   assert.deepEqual(enabled(), [false, true, true, true]);
 });
+
+test("copy path shortcuts follow the configured leader and overrides", async () => {
+  const { press, actions } = await keyboard({ leader: ",", shortcuts: {
+    copyAbsolutePath: ["<leader> y a"],
+  } }, "gui");
+  press(",", "y", "p", ",", "y", "P", ",", "y", "a");
+  assert.deepEqual(actions, ["copyRelativePath", "copyAbsolutePath"]);
+});

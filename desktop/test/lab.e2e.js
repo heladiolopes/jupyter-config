@@ -89,7 +89,10 @@ test('a managed JupyterLab instance runs the project extensions and saves a real
   await page.keyboard.press('Escape');
   await page.keyboard.press('Space');
   await page.keyboard.press('?');
-  await page.locator('.jlab-navigation').waitFor();
+  const shortcuts = page.locator('.jlab-navigation');
+  await shortcuts.waitFor();
+  assert.match(await shortcuts.innerText(), /Copy Relative File Path/);
+  assert.match(await shortcuts.innerText(), /Copy Absolute File Path/);
   await page.keyboard.press('Escape');
 
   // Select both occurrences through the project's Vim binding and rename them.
@@ -126,6 +129,35 @@ test('a managed JupyterLab instance runs the project extensions and saves a real
   await page.locator('.jp-Launcher').first().waitFor();
   await page.keyboard.press(mod + '+w');
   await page.locator('.jp-Launcher').waitFor({ state: 'detached' });
+
+  async function copyPath(key, expected) {
+    for (const stroke of ['Space', 'y', key]) await page.keyboard.press(stroke);
+    await t.waitFor(async () => assert.equal(
+      await application.evaluate(({ clipboard }) => clipboard.readText()), expected));
+  }
+  await editor.first().focus();
+  await page.keyboard.press('Escape');
+  await copyPath('p', 'example.ipynb');
+  await copyPath('Shift+KeyP', join(files, 'example.ipynb'));
+
+  mkdirSync(join(files, 'nested dir'));
+  writeFileSync(join(files, 'nested dir', 'notes.txt'), 'notes');
+  await page.evaluate(() => window.jupyterapp.commands.execute('docmanager:open', {
+    path: 'nested dir/notes.txt',
+  }).then(() => undefined));
+  await page.locator('.jp-FileEditor .cm-content').waitFor();
+  await copyPath('p', 'nested dir/notes.txt');
+  await copyPath('Shift+KeyP', join(files, 'nested dir', 'notes.txt'));
+
+  await page.evaluate(() => window.jupyterapp.serviceManager.contents.rename(
+    'nested dir/notes.txt', 'nested dir/renamed.txt').then(() => undefined));
+  await page.locator('.lm-TabBar-tab').filter({ hasText: 'renamed.txt' }).first().waitFor();
+  await copyPath('p', 'nested dir/renamed.txt');
+  await page.keyboard.press(mod + '+t');
+  await page.locator('.jp-Launcher').first().waitFor();
+  assert.equal(await page.evaluate(() =>
+    window.jupyterapp.commands.isEnabled('jlab-gui-hints:copyRelativePath')), false);
+  await copyPath('p', 'nested dir/renamed.txt');
 
   await testTerminal(t, page, files, 'ws:');
   await application.close();

@@ -3,6 +3,7 @@ export const defaults = {
   explorer: ["<leader> e"], editor: ["<leader> i"],
   return: ["Escape"], format: ["<leader> c f"], runningCell: ["<leader> c r"],
   palette: ["<leader> p"], path: ["<leader> o"], help: ["<leader> ?"],
+  copyRelativePath: ["<leader> y p"], copyAbsolutePath: ["<leader> y P"],
   nextTab: ["g t"], previousTab: ["g T"],
   left: ["<leader> w h"], down: ["<leader> w j"],
   up: ["<leader> w k"], right: ["<leader> w l"],
