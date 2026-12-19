@@ -18,6 +18,18 @@ async function keyboard(settings, context = "explorer") {
   return { press, actions, layers, cancel: handler.cancel };
 }
 
+test("picker follows the leader and can be remapped", async () => {
+  const normal = await keyboard();
+  normal.press(" ", " ");
+  assert.deepEqual(normal.actions, ["picker"]);
+  const custom = await keyboard({ leader: "," });
+  custom.press(",", ",");
+  assert.deepEqual(custom.actions, ["picker"]);
+  const mapped = await keyboard({ shortcuts: { picker: ["<leader> s"] } });
+  mapped.press(" ", " ", " ", "s");
+  assert.deepEqual(mapped.actions, ["picker"]);
+});
+
 test("hint prefixes, repeat, explorer and tab sequences", async () => {
   const { press, actions } = await keyboard();
   press("g", { key: "g", repeat: true }, "Escape", "G");

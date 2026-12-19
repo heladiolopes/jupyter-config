@@ -1,11 +1,12 @@
 import { PageConfig } from "@jupyterlab/coreutils";
-import { IDocumentManager } from "@jupyterlab/docmanager";
+import { IDocumentManager, IRecentsManager } from "@jupyterlab/docmanager";
 import { desktopBindings } from "./desktop.js";
 import { Clipboard, ICommandPalette } from "@jupyterlab/apputils";
 import { IDefaultFileBrowser } from "@jupyterlab/filebrowser";
 import { INotebookTracker } from "@jupyterlab/notebook";
 import { ISettingRegistry, SettingRegistry } from "@jupyterlab/settingregistry";
 import { IStatusBar } from "@jupyterlab/statusbar";
+import { LabIcon, fileIcon } from "@jupyterlab/ui-components";
 import { CommandRegistry } from "@lumino/commands";
 import { Selector } from "@lumino/domutils";
 import { nativeHints, shortcuts } from "./shortcuts.js";
@@ -16,6 +17,7 @@ import { modeIndicator, vimState } from "./mode.js";
 import { navigation } from "./navigation.js";
 import { notebookActions } from "./notebook.js";
 import { overlay, reference } from "./overlay.js";
+import { showPicker } from "./picker.js";
 import { discover, runTarget, scope } from "./targets.js";
 
 const id = "jlab-gui-hints:plugin";
@@ -26,8 +28,8 @@ export default {
   id,
   autoStart: true,
   requires: [IDefaultFileBrowser, ISettingRegistry, IDocumentManager],
-  optional: [ICommandPalette, INotebookTracker, IStatusBar],
-  activate(app, browser, registry, documents, palette, notebooks, statusBar) {
+  optional: [ICommandPalette, INotebookTracker, IStatusBar, IRecentsManager],
+  activate(app, browser, registry, documents, palette, notebooks, statusBar, recents) {
     if (statusBar) modeIndicator(app.shell, browser, notebooks, statusBar);
     let leader = "Space", timeout = 5000;
     const enabled = b => app.commands.isEnabled(commandId(b.name));
@@ -61,10 +63,19 @@ export default {
       const path = currentPath(absolute);
       if (path) Clipboard.copyToSystem(path);
     }, () => !!currentPath(absolute)];
+    function renderFileIcon(container, path) {
+      const { icon, iconClass } = app.docRegistry.getFileTypeForModel({
+        path, type: /\.ipynb$/i.test(path) ? "notebook" : "file",
+      });
+      LabIcon.resolveElement({
+        icon, iconClass, fallback: fileIcon, container, className: "jp-Icon", stylesheet: "listing",
+      });
+    }
     const actions = {
       copyRelativePath: copyPath("Copy Relative File Path", false),
       copyAbsolutePath: copyPath("Copy Absolute File Path", true),
-      ...navigation(app, browser, notebooks),
+      ...navigation(app, browser, notebooks, documents,
+        recent => showPicker(app, browser, documents, recents, recent, renderFileIcon)),
       ...notebookActions(app.shell, notebooks),
       format: formatAction(app, notebooks),
       activate: ["Show Hints to Activate", () => hints(false)],

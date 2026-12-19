@@ -41,7 +41,7 @@ export function move(browser, motion) {
   }
 }
 
-export function navigation(app, browser, notebooks) {
+export function navigation(app, browser, notebooks, documents, openPicker) {
   const { shell, commands } = app;
   const main = () => Array.from(shell.widgets("main"));
   const live = widget => widget && !widget.isDisposed && widget.node.isConnected && main().includes(widget);
@@ -50,7 +50,7 @@ export function navigation(app, browser, notebooks) {
   // Keep recency even when the newest document closes on a non-editor tab.
   const recent = new Set();
   function remember(widget) {
-    if (!widget || !editor(widget)) return;
+    if (!widget || !(editor(widget) || documents?.contextForWidget(widget))) return;
     if (!recent.delete(widget)) widget.disposed.connect(() => recent.delete(widget));
     recent.add(widget);
   }
@@ -65,7 +65,7 @@ export function navigation(app, browser, notebooks) {
   function editTarget() {
     const current = shell.currentWidget;
     if (current && editor(current) && live(current)) return current;
-    return [...recent].reverse().find(live) ?? main().find(editor);
+    return [...recent].reverse().find(widget => live(widget) && editor(widget)) ?? main().find(editor);
   }
   function restore(mode) {
     const target = editTarget();
@@ -117,6 +117,7 @@ export function navigation(app, browser, notebooks) {
   }, canSplit];
   const motion = (label, name) => [label, () => move(browser, name)];
   return {
+    picker: ["Open File Picker", () => openPicker(recent)],
     explorer: ["Focus file explorer", () => {
       shell.activateById(browser.id);
       // Activating the listing resets selection to its last keyboard cursor.

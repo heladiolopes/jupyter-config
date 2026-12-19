@@ -252,6 +252,7 @@ mode, `Explorer`, `Terminal` or `GUI`.
 
 | Keys | Action |
 | --- | --- |
+| `Space Space` | Open the file picker |
 | `Space f` / `Space F` | Label controls to activate / focus only |
 | `Space e` / `Space i` | Focus the file explorer / editor or active notebook cell in edit mode |
 | `Esc` | From GUI controls or the explorer, return to the file editor or notebook in Command mode |
@@ -265,6 +266,30 @@ mode, `Explorer`, `Terminal` or `GUI`.
 | `Space ww` / `Space wp` | Cycle tab bars / return to the previous main widget |
 | `Space wv` / `Space ws` | Split the active tab right / below (requires multiple tabs in that panel) |
 | `Space wq` | Close the active tab with JupyterLab's usual save prompt |
+
+Press `Space Space` (the leader twice) and type part of a filename or path.
+**Recent & Open** lists JupyterLab's recent files newest first, followed by
+any remaining open tabs across splits. The **Open** label identifies live tabs.
+The picker selects the first recent file other than the current one, falling
+back to another open tab or the current file. When you type, the best match
+comes first, with recent files winning ties. **Workspace** searches
+from the file browser root, including subfolders, and follows the browser's
+hidden-file setting. Results appear as folders load. Use **All**, **Notebooks**
+or **Other files** to narrow the list. Switching sources keeps your search and filter.
+
+The picker uses the explorer's file icons. Cycle panels and filters in either
+direction while keeping the search field focused. You can also click a panel,
+filter, or result. Remap the picker with the `picker` action.
+
+| Picker keys | Action |
+| --- | --- |
+| `Tab` or `Ctrl+L` | Next panel |
+| `Shift+Tab` or `Ctrl+H` | Previous panel |
+| `Ctrl+Shift+L` / `Ctrl+Shift+H` | Next / previous file-type filter |
+| `Ctrl+J`, `Ctrl+N` or `↓` | Next result |
+| `Ctrl+K`, `Ctrl+P` or `↑` | Previous result |
+| `Enter` or `Ctrl+Y` | Open selection |
+| `Esc` | Close and restore focus |
 
 The path shortcuts use the active document, including notebooks. For a remote
 connection, the absolute path is on the server.

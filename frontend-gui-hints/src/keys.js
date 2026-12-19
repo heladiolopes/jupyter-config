@@ -1,5 +1,6 @@
 export const defaults = {
   activate: ["<leader> f"], focus: ["<leader> F"],
+  picker: ["<leader> <leader>"],
   explorer: ["<leader> e"], editor: ["<leader> i"],
   return: ["Escape"], format: ["<leader> c f"], runningCell: ["<leader> c r"],
   palette: ["<leader> p"], path: ["<leader> o"], help: ["<leader> ?"],

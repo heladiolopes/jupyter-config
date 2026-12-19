@@ -149,6 +149,50 @@ test('a managed JupyterLab instance runs the project extensions and saves a real
   await copyPath('p', 'nested dir/notes.txt');
   await copyPath('Shift+KeyP', join(files, 'nested dir', 'notes.txt'));
 
+  const picker = page.locator('.jlab-picker');
+  const selected = picker.locator('[aria-selected=true]');
+  for (const key of ['Space', 'Space']) await page.keyboard.press(key);
+  await picker.waitFor();
+  const rows = picker.getByRole('option');
+  assert.equal(await rows.count(), 2);
+  assert.equal(await rows.getByText('Open', { exact: true }).count(), 2);
+  assert.match(await rows.first().innerText(), /notes.txt/);
+  assert.match(await selected.innerText(), /example.ipynb/);
+  await selected.locator('svg[data-icon="ui-components:notebook"]').waitFor();
+  for (const [down, up] of [['Control+n', 'Control+p'], ['Control+j', 'Control+k'], ['ArrowDown', 'ArrowUp']]) {
+    await page.keyboard.press(up);
+    assert.match(await selected.innerText(), /notes.txt/);
+    await page.keyboard.press(down);
+    assert.match(await selected.innerText(), /example.ipynb/);
+  }
+  await page.keyboard.press('Control+y');
+  await page.locator('.jp-Notebook').first().waitFor();
+  for (const key of ['Space', 'Space']) await page.keyboard.press(key);
+  const search = picker.getByRole('combobox');
+  await search.fill('nested/nt');
+  async function cycle(key, name) {
+    await page.keyboard.press(key);
+    assert.equal(await picker.getByRole('button', { name, exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await search.inputValue(), 'nested/nt');
+    assert.ok(await search.evaluate(input => input === document.activeElement));
+  }
+  await cycle('Control+h', 'Workspace');
+  await cycle('Tab', 'Recent & Open');
+  await cycle('Shift+Tab', 'Workspace');
+  await cycle('Control+l', 'Recent & Open');
+  await cycle('Control+Shift+h', 'Other files');
+  await cycle('Control+Shift+l', 'All');
+  await cycle('Control+Shift+l', 'Notebooks');
+  await cycle('Control+h', 'Workspace');
+  assert.equal(await selected.count(), 0);
+  await picker.getByText('Other files', { exact: true }).click();
+  await selected.filter({ hasText: 'notes.txt' }).waitFor();
+  await selected.locator('svg[data-icon="ui-components:file"]').waitFor();
+  await picker.getByText('Recent & Open', { exact: true }).click();
+  await selected.filter({ hasText: 'notes.txt' }).waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('.jp-FileEditor .cm-content').waitFor();
+
   await page.evaluate(() => window.jupyterapp.serviceManager.contents.rename(
     'nested dir/notes.txt', 'nested dir/renamed.txt').then(() => undefined));
   await page.locator('.lm-TabBar-tab').filter({ hasText: 'renamed.txt' }).first().waitFor();
