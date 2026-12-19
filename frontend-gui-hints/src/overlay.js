@@ -61,6 +61,7 @@ export function continuations(bindings, index) {
 const windows = new Set(["left", "right", "up", "down", "cycle", "previous", "splitRight", "splitBelow", "close"]);
 
 const groups = {
+  desktop: "Desktop shortcuts",
   gui: "GUI navigation", notebook: "Notebook Command mode", explorer: "File explorer",
   user: "User shortcuts", jupyter: "JupyterLab shortcuts",
 };

@@ -50,6 +50,7 @@ function openWindow({ window: preferences, browser, target }) {
     },
   });
   const contents = win.webContents;
+  contents.setUserAgent(contents.getUserAgent() + ' JLabDesktop/1');
   if (process.platform !== 'darwin') contents.setIgnoreMenuShortcuts(true);
   const origins = new Set([target.url.origin, ...browser.auth_origins]);
   navigation(contents, origins, url => shell.openExternal(url), showError);

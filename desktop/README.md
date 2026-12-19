@@ -134,6 +134,30 @@ group and escalates to SIGKILL after the timeout in seconds if the foreground
 process is still alive. A forced application or OS crash may prevent cleanup.
 For background launchers such as `jlab start`, use the existing-session commands.
 
+## Desktop shortcuts
+
+With the bundled GUI Hints extension, press `Space ?` to search shortcuts.
+On macOS use Command in place of Ctrl except for tab cycling.
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+N` | Create a notebook outside editors |
+| `Ctrl+T` | Open the Launcher |
+| `Ctrl+W` | Close the active tab with the usual save prompt |
+| `Ctrl+O` | Open by path |
+| `Ctrl+Shift+P` | Open the command palette |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+
+These bindings leave terminals, dialogs and text fields alone. Vim keeps
+`Ctrl+N` for multiple cursors. On macOS `Cmd+N` also works in editors.
+JupyterLab already provides reopen (`Ctrl+Shift+T`), left and right sidebar
+toggles (`Ctrl+B`, `Ctrl+J`), save (`Ctrl+S`) and find (`Ctrl+F`).
+
+To remap desktop keys, edit **Settings → Settings Editor → GUI Hints**.
+Use the command IDs shown on hover in `Space ?` and one Lumino keystroke
+per command. For example, `"desktopShortcuts": {"launcher:create": "Accel L", "application:close": ""}`
+moves the Launcher to Ctrl+L and disables the desktop close shortcut.
+
 ## Platform notes
 
 - The window has native decorations. JupyterLab controls the page, context

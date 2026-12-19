@@ -18,6 +18,13 @@
       "minimum": 500,
       "default": 5000
     },
+    "desktopShortcuts": {
+      "type": "object",
+      "title": "Desktop shortcuts",
+      "description": "Override a desktop command with a single Lumino keystroke. Use an empty string to disable it.",
+      "additionalProperties": { "type": "string" },
+      "default": {}
+    },
     "shortcuts": {
       "type": "object",
       "title": "Shortcut overrides",

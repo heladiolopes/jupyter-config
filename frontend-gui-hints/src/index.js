@@ -1,3 +1,4 @@
+import { desktopBindings } from "./desktop.js";
 import { ICommandPalette } from "@jupyterlab/apputils";
 import { IDefaultFileBrowser } from "@jupyterlab/filebrowser";
 import { INotebookTracker } from "@jupyterlab/notebook";
@@ -35,6 +36,7 @@ export default {
         () => { stop = undefined; });
     }
     let user = [];
+    let desktop;
     registry.load("@jupyterlab/shortcuts-extension:shortcuts").then(settings => {
       const update = () => { user = SettingRegistry.reconcileShortcuts([], settings.user.shortcuts ?? []); };
       update();
@@ -42,7 +44,7 @@ export default {
     }).catch(console.error);
     function help() {
       const native = shortcuts(app.commands, user, CommandRegistry);
-      reference([...keys.filter(enabled), ...native], 0, actions, true);
+      reference([...keys.filter(enabled), ...(desktop?.rows() ?? []), ...native], 0, actions, true);
     }
     const actions = {
       ...navigation(app, browser, notebooks),
@@ -80,6 +82,11 @@ export default {
     const native = nativeHints(app.commands, CommandRegistry, Selector.calculateSpecificity, reference);
     window.addEventListener("keydown", event => {
       if (stop) return;
+      if (desktop && (event.ctrlKey || event.metaKey || event.altKey) && scope() === document.body && desktop.keydown(event)) {
+        handler.cancel();
+        native.cancel();
+        return;
+      }
       handler.keydown(event);
       if (event.defaultPrevented || event.target.closest?.(typing) || event.target.isContentEditable || scope() !== document.body) {
         native.cancel();
@@ -93,6 +100,9 @@ export default {
       function update() {
         handler.cancel();
         keys = bindings(settings.composite);
+        if (navigator.userAgent.includes(" JLabDesktop/1")) {
+          desktop = desktopBindings(app.commands, CommandRegistry, settings.composite.desktopShortcuts);
+        }
         leader = settings.composite.leader ?? "Space";
         timeout = settings.composite.sequenceTimeout ?? 5000;
       }

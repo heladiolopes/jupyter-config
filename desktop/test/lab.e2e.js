@@ -94,7 +94,10 @@ test('a managed JupyterLab instance runs the project extensions and saves a real
 
   // Select both occurrences through the project's Vim binding and rename them.
   const editor = page.locator('.jp-Notebook .jp-CodeCell .cm-content').first();
-  await editor.locator('.cm-line').first().click({ position: { x: 4, y: 6 } });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('g');
+  await page.keyboard.press('g');
+  await page.keyboard.press('Home');
   for (const key of ['Control+n', 'Control+n']) await page.keyboard.press(key);
   await page.keyboard.type('answer');
   await page.keyboard.press('Escape');
@@ -114,6 +117,16 @@ test('a managed JupyterLab instance runs the project extensions and saves a real
   await page.reload();
   await page.locator('.jp-Notebook .jp-OutputArea img').first().waitFor();
   assert.ok((await editor.textContent()).includes('answer = 6'));
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.press(mod + '+t');
+  await page.locator('.jp-Launcher').first().waitFor();
+  await page.keyboard.press('Control+Shift+Tab');
+  await page.locator('.jp-Notebook').first().waitFor();
+  await page.keyboard.press('Control+Tab');
+  await page.locator('.jp-Launcher').first().waitFor();
+  await page.keyboard.press(mod + '+w');
+  await page.locator('.jp-Launcher').waitFor({ state: 'detached' });
+
   await testTerminal(t, page, files, 'ws:');
   await application.close();
   await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1500) }));
