@@ -10,6 +10,11 @@
 #include "_cgo_export.h"
 
 static NSString *const appName = @"JLab Desktop";
+static NSToolbarItemIdentifier const zoomOutItem = @"Zoom Out";
+static NSToolbarItemIdentifier const actualSizeItem = @"Actual Size";
+static NSToolbarItemIdentifier const zoomInItem = @"Zoom In";
+static const NSInteger zoomLevels[] = {50, 67, 80, 90, 100, 110, 125, 150, 175, 200};
+enum { actualSizeIndex = 4, zoomLevelCount = sizeof zoomLevels / sizeof zoomLevels[0] };
 
 char *jlab_parse_toml(const char *parser, const char *source) {
     @autoreleasepool {
@@ -35,7 +40,8 @@ char *jlab_parse_toml(const char *parser, const char *source) {
 }
 
 @interface JLabApplication : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
-                                       WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply>
+                                       WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply,
+                                       NSToolbarDelegate, NSMenuItemValidation>
 @property (strong) NSWindow *window;
 @property (strong) WKWebView *webView;
 @property (strong) NSDictionary *options;
@@ -47,7 +53,14 @@ char *jlab_parse_toml(const char *parser, const char *source) {
 @property BOOL committed;
 @property BOOL closing;
 @property BOOL fullScreen;
-- (void)open:(NSDictionary *)options;
+@property NSInteger zoomIndex;
+@property (strong) NSButton *zoomOutButton;
+@property (strong) NSButton *actualSizeButton;
+@property (strong) NSButton *zoomInButton;
+- (void)open:(NSDictionary *)options charts:(NSString *)charts;
+- (void)zoomOut:(id)sender;
+- (void)actualSize:(id)sender;
+- (void)zoomIn:(id)sender;
 - (void)report:(NSString *)message fatal:(BOOL)fatal;
 - (void)finish;
 @end
@@ -83,6 +96,10 @@ static void installMenus(void) {
     [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
 
     NSMenu *view = addMenu(bar, @"View");
+    [view addItemWithTitle:@"Zoom Out" action:@selector(zoomOut:) keyEquivalent:@"-"].target = host;
+    [view addItemWithTitle:@"Actual Size" action:@selector(actualSize:) keyEquivalent:@"0"].target = host;
+    [view addItemWithTitle:@"Zoom In" action:@selector(zoomIn:) keyEquivalent:@"+"].target = host;
+    [view addItem:NSMenuItem.separatorItem];
     NSMenuItem *fullScreen = [view addItemWithTitle:@"Toggle Full Screen"
                                             action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
     fullScreen.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
@@ -95,6 +112,84 @@ static void installMenus(void) {
 }
 
 @implementation JLabApplication
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return @[NSToolbarFlexibleSpaceItemIdentifier, zoomOutItem, actualSizeItem, zoomInItem];
+}
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarAllowedItemIdentifiers:toolbar];
+}
+
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.label = identifier;
+    item.toolTip = identifier;
+    item.autovalidates = NO;
+    if ([identifier isEqualToString:zoomOutItem]) item.view = self.zoomOutButton;
+    if ([identifier isEqualToString:actualSizeItem]) item.view = self.actualSizeButton;
+    if ([identifier isEqualToString:zoomInItem]) item.view = self.zoomInButton;
+    return item;
+}
+
+- (void)applyZoom {
+    NSInteger percent = zoomLevels[self.zoomIndex];
+    self.webView.pageZoom = percent / 100.0;
+    self.zoomOutButton.enabled = self.zoomIndex > 0;
+    self.zoomInButton.enabled = self.zoomIndex < zoomLevelCount - 1;
+    self.actualSizeButton.title = [NSString stringWithFormat:@"%ld%%", (long)percent];
+    self.actualSizeButton.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", actualSizeItem, self.actualSizeButton.title];
+}
+
+- (void)installZoom:(NSDictionary *)saved {
+    self.zoomIndex = actualSizeIndex;
+    double percent = number(saved, @"zoom").doubleValue;
+    for (NSInteger index = 0; index < zoomLevelCount; index++) {
+        if (percent == zoomLevels[index]) {
+            self.zoomIndex = index;
+            break;
+        }
+    }
+    NSImage *minus = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:zoomOutItem];
+    NSImage *plus = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:zoomInItem];
+    self.zoomOutButton = [NSButton buttonWithImage:minus target:self action:@selector(zoomOut:)];
+    self.zoomInButton = [NSButton buttonWithImage:plus target:self action:@selector(zoomIn:)];
+    // Reserve enough width for every preset before NSToolbar sizes the view.
+    self.actualSizeButton = [NSButton buttonWithTitle:@"100%" target:self action:@selector(actualSize:)];
+    self.zoomOutButton.accessibilityLabel = zoomOutItem;
+    self.zoomInButton.accessibilityLabel = zoomInItem;
+    self.zoomOutButton.toolTip = zoomOutItem;
+    self.zoomInButton.toolTip = zoomInItem;
+    self.actualSizeButton.toolTip = actualSizeItem;
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"JLab Desktop Toolbar"];
+    toolbar.delegate = self;
+    toolbar.displayMode = NSToolbarDisplayModeIconOnly;
+    self.window.toolbar = toolbar;
+    [self applyZoom];
+}
+
+- (void)zoomOut:(id)sender {
+    if (self.zoomIndex > 0) self.zoomIndex--;
+    [self applyZoom];
+}
+
+- (void)actualSize:(id)sender {
+    self.zoomIndex = actualSizeIndex;
+    [self applyZoom];
+}
+
+- (void)zoomIn:(id)sender {
+    if (self.zoomIndex < zoomLevelCount - 1) self.zoomIndex++;
+    [self applyZoom];
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (!self.webView) return NO;
+    if (item.action == @selector(zoomOut:)) return self.zoomOutButton.enabled;
+    if (item.action == @selector(zoomIn:)) return self.zoomInButton.enabled;
+    return YES;
+}
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [NSApp activateIgnoringOtherApps:YES];
@@ -174,6 +269,7 @@ static void installMenus(void) {
     [self rememberFrame];
     NSRect frame = self.normalFrame;
     NSMutableDictionary *state = [NSMutableDictionary dictionary];
+    state[@"zoom"] = @(zoomLevels[self.zoomIndex]);
     if ([self.options[@"RememberSize"] boolValue]) {
         state[@"width"] = @(lround(NSWidth(frame)));
         state[@"height"] = @(lround(NSHeight(frame)));
@@ -183,10 +279,8 @@ static void installMenus(void) {
         state[@"x"] = @(lround(NSMinX(frame)));
         state[@"y"] = @(lround(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame)));
     }
-    if (state.count) {
-        NSData *json = [NSJSONSerialization dataWithJSONObject:state options:0 error:NULL];
-        self.state = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-    }
+    NSData *json = [NSJSONSerialization dataWithJSONObject:state options:0 error:NULL];
+    self.state = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
 }
 
 - (void)finish {
@@ -240,7 +334,7 @@ static void installMenus(void) {
     return NO;
 }
 
-- (void)open:(NSDictionary *)options {
+- (void)open:(NSDictionary *)options charts:(NSString *)charts {
     if (!self.running) return;
     self.options = options;
     NSURL *url = [NSURL URLWithString:options[@"URL"]];
@@ -277,6 +371,10 @@ static void installMenus(void) {
     "})()";
     [scripts addUserScript:[[WKUserScript alloc] initWithSource:cookieAuth
              injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    if (charts.length) {
+        [scripts addUserScript:[[WKUserScript alloc] initWithSource:charts
+                 injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    }
     if (![options[@"Spellcheck"] boolValue]) {
         NSString *source = @"(() => { const disable = () => {"
             "if (document.documentElement) document.documentElement.spellcheck = false;"
@@ -332,7 +430,8 @@ static void installMenus(void) {
         }
         dispatch_group_notify(pending, dispatch_get_main_queue(), ^{
             if (!self.running) return;
-            self.normalFrame = [self initialFrame];
+            NSRect frame = [self initialFrame];
+            self.normalFrame = frame;
             NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                 NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
             self.window = [[NSWindow alloc] initWithContentRect:NSZeroRect styleMask:style
@@ -341,7 +440,7 @@ static void installMenus(void) {
             self.window.releasedWhenClosed = NO;
             self.window.minSize = NSMakeSize(320, 200);
             self.window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
-            [self.window setFrame:self.normalFrame display:NO];
+            [self.window setFrame:frame display:NO];
             self.window.delegate = self;
             self.webView = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:configuration];
             if (@available(macOS 13.3, *)) self.webView.inspectable = [options[@"Devtools"] boolValue];
@@ -350,6 +449,9 @@ static void installMenus(void) {
             self.webView.UIDelegate = self;
             self.window.contentView = self.webView;
             NSDictionary *saved = [options[@"Saved"] isKindOfClass:NSDictionary.class] ? options[@"Saved"] : @{};
+            [self installZoom:saved];
+            // Attaching a toolbar must not change the restored outer frame.
+            [self.window setFrame:frame display:NO];
             if ([options[@"RememberSize"] boolValue] && number(saved, @"maximized").boolValue)
                 [self.window zoom:nil];
             [self.window makeKeyAndOrderFront:nil];
@@ -575,13 +677,15 @@ suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))comp
 }
 @end
 
-char *jlab_run_app(int *failed) {
+char *jlab_run_app(int *failed, const void *icon, size_t icon_size) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSProcessInfo.processInfo.processName = appName;
-        installMenus();
+        NSImage *dockIcon = [[NSImage alloc] initWithData:[NSData dataWithBytes:icon length:icon_size]];
+        if (dockIcon) NSApp.applicationIconImage = dockIcon;
         host = [[JLabApplication alloc] init];
+        installMenus();
         host.running = YES;
         NSApp.delegate = host;
         [NSApp run];
@@ -593,12 +697,13 @@ char *jlab_run_app(int *failed) {
     }
 }
 
-void jlab_show_window(const char *options) {
+void jlab_show_window(const char *options, const char *charts) {
     @autoreleasepool {
         NSData *data = [NSData dataWithBytes:options length:strlen(options)];
+        NSString *source = charts ? [NSString stringWithUTF8String:charts] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             NSDictionary *values = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if (values) [host open:values];
+            if (values) [host open:values charts:source];
             else [host report:@"Unable to prepare the desktop window." fatal:YES];
         });
     }

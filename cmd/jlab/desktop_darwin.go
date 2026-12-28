@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	assets "github.com/heladiolopes/jupyter-config"
+	"github.com/heladiolopes/jupyter-config/desktop/charts"
 )
 
 func init() {
@@ -66,17 +67,17 @@ func (a app) desktop(ctx context.Context, name, config string, stdin bool) error
 	}()
 
 	var failed C.int
-	state := C.jlab_run_app(&failed)
+	state := C.jlab_run_app(&failed, unsafe.Pointer(unsafe.SliceData(assets.DesktopIcon)), C.size_t(len(assets.DesktopIcon)))
 	cancel()
 	err = <-finished
 	<-signalDone
 	if state != nil {
 		if writeErr := os.MkdirAll(directory, 0o700); writeErr == nil {
 			if writeErr = writeFile(statePath, []byte(C.GoString(state)), true); writeErr != nil {
-				fmt.Fprintln(a.err, "JLab Desktop could not save the window dimensions.")
+				fmt.Fprintln(a.err, "JLab Desktop could not save the window state.")
 			}
 		} else {
-			fmt.Fprintln(a.err, "JLab Desktop could not save the window dimensions.")
+			fmt.Fprintln(a.err, "JLab Desktop could not save the window state.")
 		}
 		C.free(unsafe.Pointer(state))
 	}
@@ -171,7 +172,12 @@ func (a app) prepareNativeWindow(ctx context.Context, name, config string, stdin
 	}
 	if ctx.Err() == nil {
 		message := C.CString(string(payload))
-		C.jlab_show_window(message)
+		var chartScript *C.char
+		if options.LabPath != "" {
+			chartScript = C.CString(charts.Script(options.LabPath))
+		}
+		C.jlab_show_window(message, chartScript)
+		C.free(unsafe.Pointer(chartScript))
 		C.free(unsafe.Pointer(message))
 	}
 	if owned == nil {

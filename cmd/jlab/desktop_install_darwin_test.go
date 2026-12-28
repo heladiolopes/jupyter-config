@@ -32,7 +32,7 @@ func nativeTestBinary(t *testing.T) string {
 
 func startNativeTest(t *testing.T, home string, args []string, input string) (*exec.Cmd, <-chan error, *bytes.Buffer) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 140*time.Second)
 	t.Cleanup(cancel)
 	command := exec.CommandContext(ctx, nativeTestBinary(t), append([]string{"desktop"}, args...)...)
 	command.Env = overrideEnv(os.Environ(), map[string]string{
@@ -159,16 +159,19 @@ approved.onopen = () => fetch('/loaded');
 		t.Fatal("unexpected native diagnostics")
 	}
 	state := filepath.Join(home, "Library", "Application Support", "JLab Desktop", "window.json")
-	if data, err := os.ReadFile(state); err != nil || !json.Valid(data) {
-		t.Fatal("native window did not persist its geometry", err)
+	data, err := os.ReadFile(state)
+	var saved struct{ Width, Height, Zoom int }
+	if err != nil || json.Unmarshal(data, &saved) != nil || saved.Width <= 0 || saved.Height <= 0 || saved.Zoom != 100 {
+		t.Fatalf("native window did not persist its geometry and default zoom: %s (%v)", data, err)
 	}
 }
 
 func TestNativeInstalledNotebook(t *testing.T) {
 	_ = nativeTestBinary(t)
 	python := os.Getenv("JLAB_TEST_PYTHON")
-	if python == "" {
-		t.Skip("set JLAB_TEST_PYTHON to a Python environment with JupyterLab, ipykernel, ipywidgets and matplotlib")
+	altair5 := os.Getenv("JLAB_TEST_ALTAIR5_PYTHON")
+	if python == "" || altair5 == "" {
+		t.Skip("set JLAB_TEST_PYTHON and JLAB_TEST_ALTAIR5_PYTHON to the notebook test environments")
 	}
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -176,20 +179,26 @@ func TestNativeInstalledNotebook(t *testing.T) {
 	}
 	t.Setenv("PYTHONPATH", repo)
 	home := t.TempDir()
+	var denied atomic.Int32
+	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		denied.Add(1)
+		fmt.Fprintln(w, "x,y\n1,2")
+	}))
+	defer forbidden.Close()
+	probe := filepath.Join(repo, "desktop", "test", "native_jupyter.py")
+	fixtures := exec.Command(python, probe, "--fixtures", home, altair5, forbidden.URL)
+	if output, err := fixtures.CombinedOutput(); err != nil {
+		t.Fatalf("create notebook fixtures: %v\n%s", err, output)
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
-	mustWrite(t, filepath.Join(home, "native.ipynb"), `{
-		"nbformat":4,"nbformat_minor":5,
-		"metadata":{"kernelspec":{"name":"python3","display_name":"Python 3","language":"python"}},
-		"cells":[{"id":"arithmetic","cell_type":"code","metadata":{},"source":["print(6 * 7)\n","import matplotlib.pyplot as plt\n","plt.plot([1, 3, 2]); plt.show()\n","import ipywidgets as widgets\n","display(widgets.IntSlider())"],"outputs":[],"execution_count":null}]
-	}`, 0o600)
 	address := fmt.Sprintf("http://127.0.0.1:%d/lab", port)
 	command, err := json.Marshal([]string{
-		python, filepath.Join(repo, "desktop", "test", "native_jupyter.py"), "--no-browser",
+		python, probe, "--no-browser",
 		"--ServerApp.ip=127.0.0.1", fmt.Sprintf("--ServerApp.port=%d", port),
 		"--ServerApp.port_retries=0", "--LabApp.expose_app_in_browser=True",
 	})
@@ -197,9 +206,16 @@ func TestNativeInstalledNotebook(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(home, "native.toml")
-	mustWrite(t, config, fmt.Sprintf("[server]\nurl=%q\ncommand=%s\ncwd=%q\n", address, command, home), 0o600)
+	mustWrite(t, config, fmt.Sprintf("[server]\nurl=%q\ncommand=%s\ncwd=%q\n[window]\nremember_size=false\nremember_position=false\n",
+		address, command, home), 0o600)
+	stateDir := filepath.Join(home, "Library", "Application Support", "JLab Desktop")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(stateDir, "window.json")
+	mustWrite(t, state, `{"zoom":125,"width":320,"height":200,"x":0,"y":0}`, 0o600)
 	binary, done, logs := startNativeTest(t, home, []string{"--config", config}, "")
-	limit := time.NewTimer(80 * time.Second)
+	limit := time.NewTimer(120 * time.Second)
 	defer limit.Stop()
 	poll := time.NewTicker(250 * time.Millisecond)
 	defer poll.Stop()
@@ -210,16 +226,27 @@ func TestNativeInstalledNotebook(t *testing.T) {
 		case <-limit.C:
 			t.Fatal("the WebKit notebook did not save output or the terminal did not execute its command")
 		case <-poll.C:
+			if failure, _ := os.ReadFile(filepath.Join(home, "native-failed.txt")); len(failure) != 0 {
+				t.Fatalf("notebook probe: %s", failure)
+			}
 			notebook, _ := os.ReadFile(filepath.Join(home, "native.ipynb"))
 			terminal, _ := os.ReadFile(filepath.Join(home, "native-terminal.txt"))
 			rendered, _ := os.ReadFile(filepath.Join(home, "native-rendered.json"))
-			if bytes.Contains(notebook, []byte(`"42\n"`)) && bytes.Contains(notebook, []byte(`"image/png"`)) &&
+			if bytes.Contains(notebook, []byte(`"image/svg+xml"`)) && bytes.Contains(notebook, []byte(`"image/png"`)) &&
 				bytes.Contains(notebook, []byte(`"application/vnd.jupyter.widget-view+json"`)) && len(rendered) != 0 &&
 				strings.TrimSpace(string(terminal)) == "connected" {
 				stopNativeTest(t, binary, done, logs)
 				if response, err := http.Get(address); err == nil {
 					response.Body.Close()
 					t.Fatal("the native client left its foreground server running")
+				}
+				if hits := denied.Load(); hits != 0 {
+					t.Fatalf("remote chart dataset received %d requests", hits)
+				}
+				data, err := os.ReadFile(state)
+				var saved map[string]any
+				if err != nil || json.Unmarshal(data, &saved) != nil || len(saved) != 1 || saved["zoom"] != float64(125) {
+					t.Fatalf("zoom did not persist independently from geometry: %s (%v)", data, err)
 				}
 				return
 			}

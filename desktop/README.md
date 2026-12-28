@@ -170,6 +170,11 @@ moves the Launcher to Ctrl+L and disables the desktop close shortcut.
 
 ## Platform notes
 
+- On macOS, the toolbar shows the JupyterLab page zoom. Use its minus and plus
+  buttons or **View → Zoom Out** (⌘−) and **Zoom In** (⌘+) to step between 50%
+  and 200%. Click the percentage or choose **Actual Size** (⌘0) to return to
+  100%. The last zoom is restored even when window size and position are
+  disabled. The Go-installed launcher embeds the JLab Desktop Dock icon.
 - The window has native decorations. JupyterLab controls the page, context
   menus, editor keys, terminal, and file browser. macOS provides native application, Edit, View and Window menus. OS and
   compositor bindings can intercept keys before the web view receives them. Examples include application switching, system
@@ -187,6 +192,27 @@ moves the Launcher to Ctrl+L and disables the desktop close shortcut.
   browser preferences are `spellcheck` and `devtools`. Only enable debugging
   when diagnosing a trusted server.
 
+## Offline notebook charts on macOS
+
+- Altair 5 and 6 default HTML output uses the bundled Vega runtimes. This
+  covers newly executed cells and trusted saved output.
+- Install Plotly 6 and `anywidget` in the selected JupyterLab server
+  environment and in the kernel environment if they differ. JupyterLab's
+  Plotly MIME renderer handles `fig.show()` and `anywidget` handles
+  `FigureWidget`. A saved Plotly MIME chart can show a PNG preview until
+  you hover over it. The desktop client also handles Plotly
+  `notebook_connected` HTML output with bundled Plotly.js.
+- Matplotlib inline PNG and SVG use JupyterLab's image renderers. Install
+  `ipympl` on the server and in the kernel environment for
+  `%matplotlib widget`.
+
+The selected Jupyter server supplies extensions and same-origin chart data.
+Store datasets and map tiles locally and point charts at those local URLs.
+Use JupyterLab's normal notebook trust controls for saved HTML output and
+re-execute live widgets when reopening a notebook to restore their kernel
+connections. Other chart libraries can use their own local Lab extensions.
+The [pinned runtime builds](charts/README.md) include their license notices.
+
 ## Build and test
 
 The [desktop workflow](../.github/workflows/desktop.yml) builds and exercises
@@ -200,13 +226,15 @@ point at the approved module proxy and its checksum mirror.
 GOPROXY="$APPROVED_GO_PROXY" GONOPROXY=none GOTOOLCHAIN=local CGO_ENABLED=1   go install github.com/heladiolopes/jupyter-config/cmd/jlab@latest
 ```
 
-On a graphical Mac, use the installed binary and a Python environment with
-JupyterLab, ipykernel, ipywidgets and matplotlib to exercise the WebKit network
-and notebook tests.
+On a graphical Mac, use the installed binary and the two Python environments
+from the native workflow to exercise the WebKit network and notebook tests.
 
 ```sh
 go test ./...
-JLAB_NATIVE_TEST_BINARY="$(command -v jlab)" JLAB_TEST_PYTHON=/path/to/venv/bin/python   go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 5m
+JLAB_NATIVE_TEST_BINARY="$(command -v jlab)" \
+  JLAB_TEST_PYTHON=/path/to/jupyter/bin/python \
+  JLAB_TEST_ALTAIR5_PYTHON=/path/to/altair5/bin/python \
+  go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 5m
 ```
 
 Use Node.js 24 or later to work on the Electron client. In `desktop/`, run
@@ -220,6 +248,9 @@ For the native release, verify the platform and network behavior on target
 hardware. Include physical display removal,
 native keyboard and clipboard behavior, downloads and uploads, plots and
 widgets, disconnected and expired sessions, and normal quit with unsaved work.
+On macOS 26 and 27, check each zoom button and View shortcut, both zoom limits,
+zoom after quitting and relaunching with geometry retention disabled, and the
+Dock icon after a clean Go install.
 
 Compare Electron and WebKit on each Mac using the same Python environment,
 notebook, project count and extensions. Alternate client order and record
