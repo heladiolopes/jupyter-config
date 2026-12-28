@@ -1,15 +1,18 @@
 # JLab Desktop
 
-JLab Desktop opens JupyterLab in a dedicated Electron window. It uses the
-server's existing JupyterLab installation, settings, extensions and kernels.
+JLab Desktop uses AppKit and system WebKit on macOS and Electron on Linux.
+Both clients use the server's existing JupyterLab installation, settings,
+extensions and kernels.
 
 ## Install with Go
 
 From this checkout, run `go install ./cmd/jlab` at the repository root.
 Once this feature is published in the default branch or a release, use
 `go install github.com/heladiolopes/jupyter-config/cmd/jlab@latest`.
-Add `GOBIN` or `$(go env GOPATH)/bin` to your PATH. The Go executable includes
-the UI. Node.js and npm are only needed for desktop development.
+Add `GOBIN` or `$(go env GOPATH)/bin` to your PATH. On macOS, install Apple
+Command Line Tools with `xcode-select --install` and build with `CGO_ENABLED=1`.
+The installed Mac command uses the system WebKit and can open an already
+provisioned session offline from its first launch.
 
 If you use the [project launcher](../README.md), run `jlab init` to set up
 JupyterLab, then start a project as usual.
@@ -32,13 +35,9 @@ its window. Closing a window leaves existing servers and kernels running.
 Use `jlab stop` to stop a project. Standalone connections work without
 `jlab init`, uv, Python, or a local Jupyter installation.
 
-On first use, the desktop command downloads the pinned Electron archive for
-your platform from GitHub and verifies SHA-256 before extracting it. New
-versions install alongside previous ones under `$XDG_DATA_HOME/jlab/desktop`
-(default `~/.local/share/jlab/desktop` on both systems). Only the desktop
-command downloads Electron. After installation the wrapper can start offline.
-A remote server still needs a network connection. If a download fails, check
-your connection, proxy and free disk space, then rerun the same command.
+On Linux, the first launch downloads the pinned Electron archive and verifies
+its SHA-256 checksum. Later launches reuse the copy under
+`$XDG_DATA_HOME/jlab/desktop` (default `~/.local/share/jlab/desktop`).
 
 ## Standalone application
 
@@ -50,20 +49,10 @@ chmod +x JLab-Desktop-0.1.0-x86_64.AppImage
 ./JLab-Desktop-0.1.0-x86_64.AppImage
 ```
 
-On macOS, open the DMG for Apple Silicon (arm64) or Intel (x64) and drag
-**JLab Desktop** into Applications. The local-test builds have no Developer ID
-signature or notarization. Apple Silicon uses an ad hoc application signature.
-Gatekeeper may block downloaded builds. Build locally if necessary. For shell
-use, call the executable inside the app.
-
-```sh
-jlab url | "/Applications/JLab Desktop.app/Contents/MacOS/JLab Desktop" --url-stdin
-```
-
-The standalone builds include Electron. Run `jlab-desktop` to use the default
-configuration, `jlab-desktop --config PATH` for another file, or
-`jlab url | jlab-desktop --url-stdin` for a running project. Use `--help`
-or `--version` to inspect the standalone executable.
+On Linux, run `jlab-desktop` to use the default configuration,
+`jlab-desktop --config PATH` for another file, or
+`jlab url | jlab-desktop --url-stdin` for a running project.
+The Mac client launches through `jlab desktop` from the shell.
 
 ## Configuration and sign-in
 
@@ -79,8 +68,17 @@ the standalone app connects to `http://127.0.0.1:8888/lab`. A project session
 or stdin URL takes precedence over the default server and suppresses automatic
 startup. Window and browser preferences still apply.
 
-For example, save the following as `~/remote.toml`, replace the sample origins,
-and run `jlab desktop --config ~/remote.toml`.
+On macOS, choose an HTTP or HTTPS loopback address with host `127.0.0.1`,
+`localhost`, or `[::1]`. Set the port and any Jupyter base path in
+`server.url`. WebKit allows traffic to that origin and its matching WebSocket
+endpoint. Managed Jupyter responses also carry a Content Security Policy.
+Restart a session started by an older launcher to use the updated server policy.
+Apply independent operating system or network controls when kernels, terminals,
+or other processes must be restricted.
+
+On Linux, remote connections and additional trusted sign-in origins remain
+available. For example, save the following as `~/remote.toml` and run
+`jlab desktop --config ~/remote.toml`.
 
 ```toml
 [server]
@@ -90,21 +88,11 @@ url = "https://lab.example.org/user/me/lab"
 auth_origins = ["https://login.example.org"]
 ```
 
-Use trusted servers and HTTPS for remote connections. Sign in on Jupyter's
-login page with a password or token. Same-origin JupyterHub routes stay in the
-window. List each additional sign-in origin explicitly, including nonstandard
-ports. Redirect-based sign-in is supported. Providers requiring a separate
-popup or an external browser may reject embedded sign-in. External HTTP(S)
-links open in the system browser. Certificate errors require fixing the
-certificate or its trust chain.
-
-Every window starts a fresh in-memory session. Local browser storage, cookies
-and browser-only extension preferences disappear on exit. Settings stored by
-JupyterLab remain on the server. Keep tokens out of TOML, command arguments,
-and shell history. For a token-bearing URL, pipe it directly to `--url-stdin`.
-The wrapper strips the token before navigation and sends it as an authorization
-header on the initial request. The existing Go launcher's private
-[session state](../README.md#run-sessions) is unchanged.
+Each window starts a fresh in-memory session. JupyterLab settings stored on
+the server persist. Use Jupyter's login page, or pipe an authenticated URL
+directly to `--url-stdin`. The Mac launcher sends the token on one initial
+request and imports the resulting cookies into WebKit before navigation.
+Keep credentials out of TOML, command arguments and shell history.
 
 ## Optional local server
 
@@ -136,18 +124,25 @@ For background launchers such as `jlab start`, use the existing-session commands
 
 ## Open local HTML in the browser
 
-When you launch a project with `jlab desktop`, opening an `.html` or `.htm`
-file opens its absolute `file://` URL in your default browser. The browser
-chooses a tab or window, and relative references to nearby files still work.
-Use **Open With → Editor** to edit the source in JupyterLab.
+On macOS, opening project HTML in the default browser requires an explicit
+opt-in in the desktop configuration.
 
-For a standalone app connected to a loopback server, set `server.local_root`
-to the absolute path of the Jupyter server's file root. Both
-`jlab url | jlab desktop --url-stdin` and `jlab url | jlab-desktop --url-stdin`
-use the project root printed by `jlab url`. When piping just a URL to the
-standalone app, specify `--local-root /absolute/path/to/project`.
-On Linux, browser launch uses `xdg-mime` and `gtk-launch`. On macOS, it uses
-the default web browser registered with the system.
+```toml
+[browser]
+open_local_html = true
+```
+
+The Mac client keeps other links inside the selected loopback origin. Once
+the default browser opens a local HTML file, it uses its own network policy.
+On Linux, local HTML opening is enabled by default and can be disabled with
+`open_local_html = false`. Use **Open With → Editor** to edit HTML source
+directly in JupyterLab.
+
+For a standalone connection, set `server.local_root` to the absolute path of
+the server's file root. A session supplies its project root automatically.
+`jlab url | jlab desktop --url-stdin` uses the project root printed by
+`jlab url`. The Linux standalone app also accepts `--local-root PATH` when
+piping only a URL.
 
 ## Desktop shortcuts
 
@@ -176,9 +171,8 @@ moves the Launcher to Ctrl+L and disables the desktop close shortcut.
 ## Platform notes
 
 - The window has native decorations. JupyterLab controls the page, context
-  menus, editor keys, terminal, and file browser. macOS retains Quit and native
-  Edit menu items. OS and compositor bindings can intercept keys before
-  Chromium receives them. Examples include application switching, system
+  menus, editor keys, terminal, and file browser. macOS provides native application, Edit, View and Window menus. OS and
+  compositor bindings can intercept keys before the web view receives them. Examples include application switching, system
   screenshots, and window-manager close shortcuts. Use the window close
   control when a keyboard shortcut belongs to JupyterLab.
 - Native Wayland lets the compositor choose placement. The app requests the
@@ -195,47 +189,47 @@ moves the Launcher to Ctrl+L and disables the desktop close shortcut.
 
 ## Build and test
 
-Use Node.js 24 or later. From the repository root, run `go test ./...` and
-`go install ./cmd/jlab`. From this directory, run the following commands.
+The [desktop workflow](../.github/workflows/desktop.yml) builds and exercises
+the native client on Apple silicon with macOS 26 and 27 and on Intel with
+macOS 26. It installs a versioned CI snapshot through a local file proxy
+with an empty module cache, no VCS fallback and signed checksum verification
+for the pinned dependency. For a released version in a restricted environment,
+point at the approved module proxy and its checksum mirror.
 
 ```sh
-npm ci
-npm test
-npm start
-npm run dist:linux       # Linux x86_64
-npm run dist:mac:arm64   # macOS
-npm run dist:mac:x64     # macOS
+GOPROXY="$APPROVED_GO_PROXY" GONOPROXY=none GOTOOLCHAIN=local CGO_ENABLED=1   go install github.com/heladiolopes/jupyter-config/cmd/jlab@latest
 ```
 
-Packages are written to `dist/`. The [desktop workflow](../.github/workflows/desktop.yml)
-builds each architecture on a native runner and uploads local-test artifacts
-without publishing releases.
-
-For integration tests use a graphical session, OpenSSL, and a disposable
-Python environment. These tests use temporary Jupyter servers, the repository's
-extensions, and the system clipboard. Prefer an isolated test display.
+On a graphical Mac, use the installed binary and a Python environment with
+JupyterLab, ipykernel, ipywidgets and matplotlib to exercise the WebKit network
+and notebook tests.
 
 ```sh
-python3 -m venv /tmp/jlab-desktop-tests
-/tmp/jlab-desktop-tests/bin/python -m pip install 'jupyterlab>=4.4,<5' jupyterlab-vim ipykernel ipywidgets matplotlib
-export JLAB_TEST_PYTHON=/tmp/jlab-desktop-tests/bin/python
-npm run test:e2e
-node --test test/installed.js
+go test ./...
+JLAB_NATIVE_TEST_BINARY="$(command -v jlab)" JLAB_TEST_PYTHON=/path/to/venv/bin/python   go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 5m
 ```
 
-The last command tests the Go-installed launcher with a fresh Electron
-download and an offline relaunch. Set `JLAB_DESKTOP_EXECUTABLE` to the absolute
-packaged executable path to repeat the integration suite against that build.
-On Linux, install the NSS `certutil` utility and set `JLAB_TEST_TLS=1` to
-exercise HTTPS and secure WebSockets with a temporary browser trust store.
+Use Node.js 24 or later to work on the Electron client. In `desktop/`, run
+`npm ci`, `npm test`, and `npm run test:e2e`. On Linux, `npm run dist:linux`
+builds the AppImage and `node --test test/installed.js` exercises the installed
+wrapper's first download and cached relaunch. The existing Mac Electron build
+remains available through `npm start` and the development DMG scripts for
+side-by-side acceptance testing.
 
-For release checks, try a real remote account and its identity provider,
-paste in a terminal, save a download through the native dialog, and reopen
-the window after moving or disconnecting a display. Record any OS-reserved
-keys and check both native Wayland and X11 on Linux.
+For the native release, verify the platform and network behavior on target
+hardware. Include physical display removal,
+native keyboard and clipboard behavior, downloads and uploads, plots and
+widgets, disconnected and expired sessions, and normal quit with unsaved work.
+
+Compare Electron and WebKit on each Mac using the same Python environment,
+notebook, project count and extensions. Alternate client order and record
+medians and p95 for cold and warm startup, time to interactive notebook, first
+cell execution, typing latency and scrolling. Use Instruments to measure idle
+CPU and attributable client and helper-process memory with one and three
+projects. Record server and kernel memory separately. Mac timings and memory
+figures are pending acceptance runs.
 
 When updating Electron, pin the same version in `package.json` and the Go
-installer and refresh all three SHA-256 values from the official release.
-For a TOML parser update, copy `node_modules/smol-toml/dist/index.cjs` and its
-license to `app/smol-toml.cjs` and `app/smol-toml.LICENSE`. Commit these files
-and the npm lockfile so Go builds remain self-contained.
+installer. For a TOML parser update, copy `node_modules/smol-toml/dist/index.cjs`
+and its BSD-3-Clause license to `app/smol-toml.cjs` and `app/smol-toml.LICENSE`.
+Commit both files and the npm lockfile.

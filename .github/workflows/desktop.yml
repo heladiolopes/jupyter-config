@@ -3,29 +3,16 @@ name: Desktop
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['desktop/**', 'cmd/jlab/**', 'assets.go', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'cmd/jlab/**', 'assets*.go', 'jupyter_bridge.py', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
   push:
-    paths: ['desktop/**', 'cmd/jlab/**', 'assets.go', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'cmd/jlab/**', 'assets*.go', 'jupyter_bridge.py', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
 
 permissions:
   contents: read
 
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            build: dist:linux
-            artifact: '*.AppImage'
-          - os: macos-15
-            build: dist:mac:arm64
-            artifact: '*-arm64.dmg'
-          - os: macos-15-intel
-            build: dist:mac:x64
-            artifact: '*-x64.dmg'
-    runs-on: ${{ matrix.os }}
+  electron-linux:
+    runs-on: ubuntu-22.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
@@ -53,9 +40,8 @@ jobs:
           npm test --prefix desktop
       - name: Package local-test artifacts
         working-directory: desktop
-        run: npm run ${{ matrix.build }}
+        run: npm run dist:linux
       - name: Exercise X11 and native Wayland
-        if: runner.os == 'Linux'
         working-directory: desktop
         run: |
           sudo apt-get update
@@ -80,18 +66,61 @@ jobs:
           done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
           npm run test:e2e
-      - name: Exercise the Go-installed and packaged Mac app
-        if: runner.os == 'macOS'
-        working-directory: desktop
-        run: |
-          node --test test/installed.js
-          npm run test:e2e
-          hdiutil verify dist/*.dmg
-          app="$(find dist -maxdepth 2 -name 'JLab Desktop.app' -print -quit)"
-          if test "$(uname -m)" = arm64; then codesign --verify --deep --strict "$app"; fi
-          JLAB_DESKTOP_EXECUTABLE="$PWD/$app/Contents/MacOS/JLab Desktop" npm run test:e2e
       - uses: actions/upload-artifact@v6
         with:
-          name: jlab-desktop-${{ matrix.os }}
-          path: desktop/dist/${{ matrix.artifact }}
+          name: jlab-desktop-linux
+          path: desktop/dist/*.AppImage
           if-no-files-found: error
+
+  native-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            arch: arm64
+            macos: '26'
+          - runner: macos-26-intel
+            arch: amd64
+            macos: '26'
+          - runner: xcode-27
+            arch: arm64
+            macos: '27'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GONOPROXY: none
+      GOPROXY: https://proxy.golang.org
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build and check the native launcher
+        run: |
+          test "$(go env GOARCH)" = "${{ matrix.arch }}"
+          case "$(sw_vers -productVersion)" in "${{ matrix.macos }}".*) ;; *) exit 1 ;; esac
+          sw_vers
+          /usr/libexec/PlistBuddy -c 'Print CFBundleVersion' /System/Library/Frameworks/WebKit.framework/Resources/Info.plist
+          go test ./...
+          python desktop/test/install_snapshot.py "$RUNNER_TEMP/native-bin"
+          otool -L "$RUNNER_TEMP/native-bin/jlab" | grep 'WebKit.framework'
+          if strings "$RUNNER_TEMP/native-bin/jlab" | grep -F 'electron/releases/download' > /dev/null; then
+            exit 1
+          fi
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/jlab-no-cgo" ./cmd/jlab
+          "$RUNNER_TEMP/jlab-no-cgo" list
+          if "$RUNNER_TEMP/jlab-no-cgo" desktop > "$RUNNER_TEMP/jlab-error" 2>&1; then exit 1; fi
+          grep CGO_ENABLED=1 "$RUNNER_TEMP/jlab-error"
+      - name: Exercise the installed WebKit client
+        run: |
+          python -m venv "$RUNNER_TEMP/jupyter"
+          "$RUNNER_TEMP/jupyter/bin/python" -m pip install 'jupyterlab>=4.4,<5' ipykernel ipywidgets matplotlib
+          export JLAB_TEST_PYTHON="$RUNNER_TEMP/jupyter/bin/python"
+          export JLAB_NATIVE_TEST_BINARY="$RUNNER_TEMP/native-bin/jlab"
+          go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 5m

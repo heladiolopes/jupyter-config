@@ -1,0 +1,614 @@
+//go:build darwin && cgo
+
+#import <AppKit/AppKit.h>
+#import <JavaScriptCore/JavaScriptCore.h>
+#import <WebKit/WebKit.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "desktop_mac.h"
+#include "_cgo_export.h"
+
+static NSString *const appName = @"JLab Desktop";
+
+char *jlab_parse_toml(const char *parser, const char *source) {
+    @autoreleasepool {
+        NSString *input = [NSString stringWithUTF8String:source];
+        if (!input) return NULL;
+        JSContext *context = [[JSContext alloc] init];
+        __block BOOL failed = NO;
+        context.exceptionHandler = ^(JSContext *ctx, JSValue *exception) { failed = YES; };
+        [context evaluateScript:@"var exports = Object.create(null);"];
+        [context evaluateScript:[NSString stringWithUTF8String:parser]];
+        JSValue *encode = [context evaluateScript:
+            @"(source => JSON.stringify(exports.parse(source, { integersAsBigInt: true }), function (key, value) {"
+             "  const original = this[key];"
+             "  if (original instanceof Date || (typeof original === 'number' && !Number.isFinite(original)))"
+             "    throw new Error('Unsupported value');"
+             "  if (typeof original === 'bigint') return Number(original);"
+             "  return value;"
+             "}))"];
+        JSValue *result = [encode callWithArguments:@[input]];
+        if (failed || !result.isString) return NULL;
+        return strdup(result.toString.UTF8String);
+    }
+}
+
+@interface JLabApplication : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
+                                       WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply>
+@property (strong) NSWindow *window;
+@property (strong) WKWebView *webView;
+@property (strong) NSDictionary *options;
+@property (copy) NSString *origin;
+@property (copy) NSString *state;
+@property NSRect normalFrame;
+@property BOOL running;
+@property BOOL failed;
+@property BOOL committed;
+@property BOOL closing;
+@property BOOL fullScreen;
+- (void)open:(NSDictionary *)options;
+- (void)report:(NSString *)message fatal:(BOOL)fatal;
+- (void)finish;
+@end
+
+static JLabApplication *host;
+
+static NSNumber *number(NSDictionary *value, NSString *key) {
+    id entry = value[key];
+    return [entry isKindOfClass:NSNumber.class] ? entry : nil;
+}
+
+static NSMenu *addMenu(NSMenu *bar, NSString *title) {
+    NSMenuItem *item = [bar addItemWithTitle:title action:NULL keyEquivalent:@""];
+    item.submenu = [[NSMenu alloc] initWithTitle:title];
+    return item.submenu;
+}
+
+static void installMenus(void) {
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *application = addMenu(bar, appName);
+    [application addItemWithTitle:@"Hide JLab Desktop" action:@selector(hide:) keyEquivalent:@"h"];
+    [application addItem:NSMenuItem.separatorItem];
+    [application addItemWithTitle:@"Quit JLab Desktop" action:@selector(terminate:) keyEquivalent:@"q"];
+
+    NSMenu *edit = addMenu(bar, @"Edit");
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem *redo = [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"z"];
+    redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+
+    NSMenu *view = addMenu(bar, @"View");
+    NSMenuItem *fullScreen = [view addItemWithTitle:@"Toggle Full Screen"
+                                            action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+    fullScreen.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
+    NSMenu *windows = addMenu(bar, @"Window");
+    [windows addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [windows addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+    [windows addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@""];
+    NSApp.mainMenu = bar;
+    NSApp.windowsMenu = windows;
+}
+
+@implementation JLabApplication
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    if (self.window) [self.window performClose:nil];
+    else [self finish];
+    return NSTerminateCancel;
+}
+
+- (void)report:(NSString *)message fatal:(BOOL)fatal {
+    if (!self.running) return;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = appName;
+    alert.informativeText = message;
+    if (self.window && !fatal) {
+        [alert beginSheetModalForWindow:self.window completionHandler:nil];
+    } else {
+        if (fatal) self.failed = YES;
+        [alert runModal];
+        if (fatal) [self finish];
+    }
+}
+
+- (NSRect)initialFrame {
+    NSDictionary *saved = [self.options[@"Saved"] isKindOfClass:NSDictionary.class] ? self.options[@"Saved"] : @{};
+    NSArray<NSScreen *> *screens = NSScreen.screens;
+    NSScreen *primary = screens.firstObject;
+    NSRect area = primary ? primary.visibleFrame : NSMakeRect(0, 0, 1440, 900);
+    NSNumber *x = number(saved, @"x"), *y = number(saved, @"y");
+    NSPoint topLeft = NSMakePoint(x.doubleValue, NSMaxY(primary.frame) - y.doubleValue);
+    BOOL restorePosition = NO;
+    if ([self.options[@"RememberPosition"] boolValue] && x && y) {
+        for (NSScreen *screen in screens) {
+            // Electron stores coordinates from the top of the primary screen.
+            if (NSPointInRect(NSMakePoint(topLeft.x, topLeft.y - 1), screen.frame)) {
+                area = screen.visibleFrame;
+                restorePosition = YES;
+                break;
+            }
+        }
+    }
+    double width = [self.options[@"Width"] doubleValue], height = [self.options[@"Height"] doubleValue];
+    if ([self.options[@"RememberSize"] boolValue]) {
+        double savedWidth = number(saved, @"width").doubleValue, savedHeight = number(saved, @"height").doubleValue;
+        if (savedWidth > 0) width = savedWidth;
+        if (savedHeight > 0) height = savedHeight;
+    }
+    width = MIN(NSWidth(area), MAX(320, width));
+    height = MIN(NSHeight(area), MAX(200, height));
+    double left = restorePosition ? topLeft.x : NSMidX(area) - width / 2;
+    double bottom = restorePosition ? topLeft.y - height : NSMidY(area) - height / 2;
+    return NSMakeRect(MAX(NSMinX(area), MIN(left, NSMaxX(area) - width)),
+                      MAX(NSMinY(area), MIN(bottom, NSMaxY(area) - height)), width, height);
+}
+
+- (void)rememberFrame {
+    if (self.window && !self.window.zoomed && !self.fullScreen && !self.window.miniaturized)
+        self.normalFrame = self.window.frame;
+}
+
+- (void)windowDidMove:(NSNotification *)notification { [self rememberFrame]; }
+- (void)windowDidResize:(NSNotification *)notification { [self rememberFrame]; }
+- (void)windowWillEnterFullScreen:(NSNotification *)notification {
+    [self rememberFrame];
+    self.fullScreen = YES;
+}
+- (void)windowDidExitFullScreen:(NSNotification *)notification {
+    self.fullScreen = NO;
+    [self rememberFrame];
+}
+
+- (void)saveState {
+    if (!self.window) return;
+    [self rememberFrame];
+    NSRect frame = self.normalFrame;
+    NSMutableDictionary *state = [NSMutableDictionary dictionary];
+    if ([self.options[@"RememberSize"] boolValue]) {
+        state[@"width"] = @(lround(NSWidth(frame)));
+        state[@"height"] = @(lround(NSHeight(frame)));
+        state[@"maximized"] = @(!self.fullScreen && self.window.zoomed);
+    }
+    if ([self.options[@"RememberPosition"] boolValue]) {
+        state[@"x"] = @(lround(NSMinX(frame)));
+        state[@"y"] = @(lround(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame)));
+    }
+    if (state.count) {
+        NSData *json = [NSJSONSerialization dataWithJSONObject:state options:0 error:NULL];
+        self.state = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+    }
+}
+
+- (void)finish {
+    if (!self.running) return;
+    self.running = NO;
+    [self saveState];
+    if (NSApp.modalWindow) [NSApp abortModal];
+    [self.webView stopLoading];
+    [self.webView.configuration.userContentController removeAllScriptMessageHandlers];
+    self.window.delegate = nil;
+    [self.window close];
+    [NSApp stop:nil];
+    // Wake the AppKit event loop if stop was called from a dispatch block.
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+                                 modifierFlags:0 timestamp:0 windowNumber:0 context:nil
+                                        subtype:0 data1:0 data2:0] atStart:NO];
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    if (!self.committed) {
+        [self finish];
+        return NO;
+    }
+    if (self.closing) return NO;
+    self.closing = YES;
+    // WebKit has no public close probe on all supported SDKs. Ask the page's
+    // beforeunload listeners, including Lab's legacy returnValue handlers.
+    [self.webView evaluateJavaScript:
+        @"(() => {"
+         "  let changed = false;"
+         "  const event = new Event('beforeunload', { cancelable: true });"
+         "  Object.defineProperty(event, 'returnValue', { get: () => '', set: () => { changed = true; } });"
+         "  return !window.dispatchEvent(event) || changed;"
+         "})()"
+                 completionHandler:^(id result, NSError *error) {
+        if (!self.running) return;
+        if (!error && [result isKindOfClass:NSNumber.class] && ![result boolValue]) {
+            [self finish];
+            return;
+        }
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"Leave JupyterLab?";
+        alert.informativeText = @"Unsaved changes may be lost.";
+        [alert addButtonWithTitle:@"Stay"].keyEquivalent = @"\r";
+        [alert addButtonWithTitle:@"Leave"].keyEquivalent = @"";
+        [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+            self.closing = NO;
+            if (response == NSAlertSecondButtonReturn) [self finish];
+        }];
+    }];
+    return NO;
+}
+
+- (void)open:(NSDictionary *)options {
+    if (!self.running) return;
+    self.options = options;
+    NSURL *url = [NSURL URLWithString:options[@"URL"]];
+    NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    components.path = @"";
+    components.query = nil;
+    components.fragment = nil;
+    self.origin = components.string;
+
+    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+    configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    configuration.applicationNameForUserAgent = @"JLabDesktop/1 Native";
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+    configuration.preferences.fraudulentWebsiteWarningEnabled = NO;
+
+    WKUserContentController *scripts = configuration.userContentController;
+    // Standalone Jupyter servers can embed a token in their page config even
+    // after cookie authentication. Clear it before the deferred Lab bundle.
+    NSString *cookieAuth = @"(() => {"
+        "const clearToken = () => {"
+          "const config = document.getElementById('jupyter-config-data');"
+          "if (!config || config.type !== 'application/json') return;"
+          "try {"
+            "const data = JSON.parse(config.textContent);"
+            "observer.disconnect();"
+            "data.token = ''; data.appendToken = false;"
+            "config.textContent = JSON.stringify(data);"
+          "} catch {}"
+        "};"
+        "const observer = new MutationObserver(clearToken);"
+        "observer.observe(document, {subtree: true, childList: true, characterData: true});"
+        "document.addEventListener('DOMContentLoaded', () => observer.disconnect(), {once: true});"
+        "clearToken();"
+    "})()";
+    [scripts addUserScript:[[WKUserScript alloc] initWithSource:cookieAuth
+             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    if (![options[@"Spellcheck"] boolValue]) {
+        NSString *source = @"(() => { const disable = () => {"
+            "if (document.documentElement) document.documentElement.spellcheck = false;"
+            "else document.addEventListener('DOMContentLoaded', disable, {once: true});"
+            "}; disable(); })()";
+        [scripts addUserScript:[[WKUserScript alloc] initWithSource:source
+                 injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
+    }
+    if ([options[@"LocalRoot"] length]) {
+        [scripts addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"openLocalHTML"];
+        NSString *source = @"Object.defineProperty(window, 'jlabDesktop', {"
+            "value: Object.freeze({openLocalHTML: path => window.webkit.messageHandlers.openLocalHTML.postMessage(path)})"
+            "});";
+        [scripts addUserScript:[[WKUserScript alloc] initWithSource:source
+                 injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    }
+
+    WKContentRuleListStore *store = WKContentRuleListStore.defaultStore;
+    NSString *identifier = [@"JLabDesktop-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    [store compileContentRuleListForIdentifier:identifier encodedContentRuleList:options[@"Rules"]
+                            completionHandler:^(WKContentRuleList *rules, NSError *error) {
+        if (!self.running) {
+            if (rules) [store removeContentRuleListForIdentifier:identifier completionHandler:nil];
+            return;
+        }
+        if (!rules || error) {
+            [self report:@"Unable to install WebKit's network policy." fatal:YES];
+            return;
+        }
+        [scripts addContentRuleList:rules];
+        [store removeContentRuleListForIdentifier:identifier completionHandler:nil];
+
+        NSMutableArray<NSHTTPCookie *> *cookies = [NSMutableArray array];
+        NSArray *headers = [options[@"Cookies"] isKindOfClass:NSArray.class] ? options[@"Cookies"] : @[];
+        for (NSString *header in headers) {
+            for (NSHTTPCookie *cookie in [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie": header} forURL:url]) {
+                NSString *domain = [cookie.domain hasPrefix:@"."] ? [cookie.domain substringFromIndex:1] : cookie.domain;
+                if ([domain caseInsensitiveCompare:url.host] == NSOrderedSame ||
+                    [[NSString stringWithFormat:@"[%@]", domain] caseInsensitiveCompare:url.host] == NSOrderedSame) [cookies addObject:cookie];
+            }
+        }
+        if (headers.count && !cookies.count) {
+            [self report:@"WebKit could not import the Jupyter login cookies." fatal:YES];
+            return;
+        }
+        WKHTTPCookieStore *cookieStore = configuration.websiteDataStore.httpCookieStore;
+        dispatch_group_t pending = dispatch_group_create();
+        for (NSHTTPCookie *cookie in cookies) {
+            dispatch_group_enter(pending);
+            [cookieStore setCookie:cookie completionHandler:^{ dispatch_group_leave(pending); }];
+        }
+        dispatch_group_notify(pending, dispatch_get_main_queue(), ^{
+            if (!self.running) return;
+            self.normalFrame = [self initialFrame];
+            NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+            self.window = [[NSWindow alloc] initWithContentRect:NSZeroRect styleMask:style
+                                                      backing:NSBackingStoreBuffered defer:NO];
+            self.window.title = appName;
+            self.window.releasedWhenClosed = NO;
+            self.window.minSize = NSMakeSize(320, 200);
+            self.window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+            [self.window setFrame:self.normalFrame display:NO];
+            self.window.delegate = self;
+            self.webView = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:configuration];
+            if (@available(macOS 13.3, *)) self.webView.inspectable = [options[@"Devtools"] boolValue];
+            self.webView.allowsLinkPreview = NO;
+            self.webView.navigationDelegate = self;
+            self.webView.UIDelegate = self;
+            self.window.contentView = self.webView;
+            NSDictionary *saved = [options[@"Saved"] isKindOfClass:NSDictionary.class] ? options[@"Saved"] : @{};
+            if ([options[@"RememberSize"] boolValue] && number(saved, @"maximized").boolValue)
+                [self.window zoom:nil];
+            [self.window makeKeyAndOrderFront:nil];
+            [self.window makeFirstResponder:self.webView];
+            [NSApp activateIgnoringOtherApps:YES];
+            [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
+        });
+    }];
+}
+
+- (BOOL)allows:(NSURL *)url {
+    return url && self.origin && jlab_allowed_navigation((char *)url.absoluteString.UTF8String,
+                                                          (char *)self.origin.UTF8String);
+}
+
+- (BOOL)allowsOrigin:(WKSecurityOrigin *)origin {
+    if (!origin) return NO;
+    NSURLComponents *target = [NSURLComponents componentsWithString:self.origin];
+    NSInteger defaultPort = [target.scheme isEqualToString:@"https"] ? 443 : 80;
+    NSInteger port = origin.port ?: defaultPort;
+    NSString *hostName = origin.host;
+    if ([hostName hasPrefix:@"["] && [hostName hasSuffix:@"]"])
+        hostName = [hostName substringWithRange:NSMakeRange(1, hostName.length - 2)];
+    return [target.scheme isEqualToString:origin.protocol] &&
+        [target.host caseInsensitiveCompare:hostName] == NSOrderedSame &&
+        port == (target.port ? target.port.integerValue : defaultPort);
+}
+
+- (BOOL)allowsDownload:(NSURL *)url {
+    if ([self allows:url]) return YES;
+    if ([url.scheme isEqualToString:@"blob"]) {
+        NSURL *embedded = [NSURL URLWithString:[url.absoluteString substringFromIndex:5]];
+        return [self allows:embedded];
+    }
+    return [url.scheme isEqualToString:@"data"];
+}
+
+- (BOOL)allowsEmbeddedDocument:(NSURL *)url {
+    NSString *address = url.absoluteString;
+    return [address isEqualToString:@"about:blank"] || [address isEqualToString:@"about:srcdoc"] ||
+        [self allowsDownload:url];
+}
+
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    if (action.shouldPerformDownload && action.sourceFrame.mainFrame &&
+        [self allowsOrigin:action.sourceFrame.securityOrigin] && [self allowsDownload:action.request.URL]) {
+        decide(WKNavigationActionPolicyDownload);
+    } else if (action.targetFrame && ([self allows:action.request.URL] ||
+               (!action.targetFrame.mainFrame && [self allowsOrigin:action.sourceFrame.securityOrigin] &&
+                [self allowsEmbeddedDocument:action.request.URL]))) {
+        decide(WKNavigationActionPolicyAllow);
+    } else {
+        decide(WKNavigationActionPolicyCancel);
+    }
+}
+
+- (void)webView:(WKWebView *)view decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+    if (![self allows:response.response.URL]) {
+        decide(!response.forMainFrame && [self allowsEmbeddedDocument:response.response.URL]
+               ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+        return;
+    }
+    NSHTTPURLResponse *http = [response.response isKindOfClass:NSHTTPURLResponse.class] ? (id)response.response : nil;
+    NSString *disposition = [[http valueForHTTPHeaderField:@"Content-Disposition"] lowercaseString];
+    decide(!response.canShowMIMEType || [disposition hasPrefix:@"attachment"]
+           ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyAllow);
+}
+
+- (WKWebView *)webView:(WKWebView *)view createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+  forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
+    return nil;
+}
+
+- (void)webView:(WKWebView *)view didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)navigation {
+    if (view.URL && ![self allows:view.URL]) [view stopLoading];
+}
+
+- (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    self.committed = YES;
+}
+
+- (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
+    [self report:@"Unable to connect to Jupyter. Check the server URL and TLS trust." fatal:!self.committed];
+}
+- (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    [self webView:view didFailProvisionalNavigation:navigation withError:error];
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
+    [self report:@"The WebKit content process stopped." fatal:YES];
+}
+
+- (void)webView:(WKWebView *)view runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))complete {
+    if (!frame.mainFrame || ![self allowsOrigin:frame.securityOrigin]) {
+        complete(nil);
+        return;
+    }
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+    panel.canChooseDirectories = parameters.allowsDirectories;
+    panel.canChooseFiles = YES;
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        complete(response == NSModalResponseOK ? panel.URLs : nil);
+    }];
+}
+
+- (void)webView:(WKWebView *)view runJavaScriptAlertPanelWithMessage:(NSString *)message
+initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))complete {
+    if (![self allowsOrigin:frame.securityOrigin]) {
+        complete();
+        return;
+    }
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"JupyterLab";
+    alert.informativeText = message;
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) { complete(); }];
+}
+
+- (void)webView:(WKWebView *)view runJavaScriptConfirmPanelWithMessage:(NSString *)message
+initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))complete {
+    if (![self allowsOrigin:frame.securityOrigin]) {
+        complete(NO);
+        return;
+    }
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"JupyterLab";
+    alert.informativeText = message;
+    [alert addButtonWithTitle:@"OK"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        complete(response == NSAlertFirstButtonReturn);
+    }];
+}
+
+- (void)webView:(WKWebView *)view navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+
+- (void)webView:(WKWebView *)view navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+
+- (void)download:(WKDownload *)download willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+      newRequest:(NSURLRequest *)request decisionHandler:(void (^)(WKDownloadRedirectPolicy))decide {
+    decide([self allows:request.URL] ? WKDownloadRedirectPolicyAllow : WKDownloadRedirectPolicyCancel);
+}
+
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
+suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))complete {
+    if (![self allowsDownload:response.URL]) {
+        complete(nil);
+        return;
+    }
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.nameFieldStringValue = filename.lastPathComponent;
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse choice) {
+        complete(choice == NSModalResponseOK ? panel.URL : nil);
+    }];
+}
+
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resumeData {
+    if (![error.domain isEqualToString:NSURLErrorDomain] || error.code != NSURLErrorCancelled)
+        [self report:@"Unable to download the selected file." fatal:NO];
+}
+
+- (BOOL)isLabPage:(NSURL *)url {
+    NSString *lab = self.options[@"LabPath"];
+    if (![self allows:url] || !lab.length) return NO;
+    NSString *path = url.path;
+    return [path isEqualToString:lab] || [path isEqualToString:[lab stringByAppendingString:@"/"]] ||
+        [path isEqualToString:[lab stringByAppendingString:@"/tree"]] ||
+        [path hasPrefix:[lab stringByAppendingString:@"/tree/"]] ||
+        [path isEqualToString:[lab stringByAppendingString:@"/workspaces"]] ||
+        [path hasPrefix:[lab stringByAppendingString:@"/workspaces/"]];
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id, NSString *))reply {
+    NSString *root = self.options[@"LocalRoot"];
+    if (![message.name isEqualToString:@"openLocalHTML"] || !root.length ||
+        message.webView != self.webView || !message.frameInfo.mainFrame ||
+        ![self allowsOrigin:message.frameInfo.securityOrigin] ||
+        ![self isLabPage:message.frameInfo.request.URL] || ![self isLabPage:self.webView.URL]) {
+        reply(@"Local HTML files can only be opened from JupyterLab.", nil);
+        return;
+    }
+    if (![message.body isKindOfClass:NSString.class]) {
+        reply(@"Expected a project-relative HTML file path.", nil);
+        return;
+    }
+    NSString *path = message.body;
+    if ([path rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) {
+        reply(@"Expected a project-relative HTML file path.", nil);
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        char *file = jlab_local_html((char *)root.UTF8String, (char *)path.UTF8String);
+        NSString *resolved = file ? [NSString stringWithUTF8String:file] : nil;
+        free(file);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!resolved || !self.running || ![self isLabPage:self.webView.URL]) {
+                reply(@"Unable to open an HTML file from the local project.", nil);
+                return;
+            }
+            NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+            NSURL *browser = [workspace URLForApplicationToOpenURL:[NSURL URLWithString:@"https://localhost/"]];
+            if (!browser) {
+                reply(@"Unable to find the default web browser.", nil);
+                return;
+            }
+            [workspace openURLs:@[[NSURL fileURLWithPath:resolved]] withApplicationAtURL:browser
+                  configuration:NSWorkspaceOpenConfiguration.configuration
+              completionHandler:^(NSRunningApplication *app, NSError *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    reply(error ? @"Unable to open the HTML file in the default browser." : nil, nil);
+                });
+            }];
+        });
+    });
+}
+@end
+
+char *jlab_run_app(int *failed) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        NSProcessInfo.processInfo.processName = appName;
+        installMenus();
+        host = [[JLabApplication alloc] init];
+        host.running = YES;
+        NSApp.delegate = host;
+        [NSApp run];
+        *failed = host.failed;
+        char *state = host.state ? strdup(host.state.UTF8String) : NULL;
+        NSApp.delegate = nil;
+        host = nil;
+        return state;
+    }
+}
+
+void jlab_show_window(const char *options) {
+    @autoreleasepool {
+        NSData *data = [NSData dataWithBytes:options length:strlen(options)];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSDictionary *values = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if (values) [host open:values];
+            else [host report:@"Unable to prepare the desktop window." fatal:YES];
+        });
+    }
+}
+
+void jlab_show_error(const char *message, int fatal) {
+    @autoreleasepool {
+        NSString *text = [NSString stringWithUTF8String:message];
+        dispatch_async(dispatch_get_main_queue(), ^{ [host report:text fatal:fatal != 0]; });
+    }
+}
+
+void jlab_stop_app(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [host finish]; });
+}

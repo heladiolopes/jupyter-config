@@ -22,6 +22,8 @@ remember_position = true
 [browser]
 spellcheck = false
 devtools = false
-# List only the trusted origins needed for your sign-in redirects.
+# On macOS, opening project HTML in the system browser requires an opt-in.
+# open_local_html = false
+# On Linux, list only the trusted origins needed for your sign-in redirects.
 # auth_origins = ["https://login.example.org"]
 auth_origins = []

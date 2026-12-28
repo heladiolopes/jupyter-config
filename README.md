@@ -96,13 +96,13 @@ jlab start
 jlab desktop
 ```
 
-The first desktop launch downloads and verifies Electron. Later launches reuse
-it offline. No Node.js or npm installation is needed. Closing the window leaves
-the project running. Use `jlab desktop --session NAME` for a different project
-or `jlab desktop --config ~/remote.toml` for a separate server.
-
-See the [desktop guide](desktop/README.md) for the standalone AppImage and
-macOS builds, authentication, optional server startup, and platform limitations.
+On macOS, install with Apple Command Line Tools and cgo enabled. The native
+client uses AppKit and system WebKit and connects only to the selected loopback
+server. On Linux, the first desktop launch downloads and verifies Electron.
+Closing the window leaves the project running. Use `jlab desktop --session NAME`
+for a different project or `jlab desktop --config ~/lab.toml` for a configured
+server. See the [desktop guide](desktop/README.md) for platform settings and
+the Linux AppImage.
 
 ## Add a project kernel
 

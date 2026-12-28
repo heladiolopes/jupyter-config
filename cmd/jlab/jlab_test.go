@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -480,6 +481,35 @@ func TestJupyterSessions(t *testing.T) {
 		t.Fatal("concurrent starts did not use the same saved token")
 	}
 	lab := testAPI(t, firstMeta, "GET", "/lab", "")
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeClient := *loopbackClient
+	nativeClient.Jar = jar
+	for _, authenticate := range []bool{true, false} {
+		request, err := http.NewRequest(http.MethodGet, firstMeta.address()+"/lab", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("User-Agent", "JLabDesktop/1 Native")
+		if authenticate {
+			request.Header.Set("Authorization", "token "+originalToken)
+		}
+		reply, err := nativeClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(reply.Body)
+		reply.Body.Close()
+		if err != nil || reply.StatusCode != http.StatusOK || bytes.Contains(body, []byte(originalToken)) {
+			t.Fatal("managed Jupyter did not serve Lab without a token in its page data")
+		}
+		policy := strings.Join(reply.Header.Values("Content-Security-Policy"), " ")
+		if !strings.Contains(policy, "connect-src 'self' ws://") || !strings.Contains(policy, "'unsafe-eval'") {
+			t.Fatal("native Jupyter did not receive the desktop content policy")
+		}
+	}
 	bundle := regexp.MustCompile(`/static/lab/main\.[^"'\s?]+\.js`).Find(lab)
 	if len(bundle) == 0 {
 		t.Fatal("JupyterLab page did not advertise a main JavaScript bundle")

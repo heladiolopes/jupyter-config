@@ -84,6 +84,11 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, unix.SIGTERM)
 	defer cancel()
+	if len(args) != 0 && args[0] == "desktop" {
+		var cancelDesktop context.CancelFunc
+		ctx, cancelDesktop = signal.NotifyContext(ctx, unix.SIGHUP)
+		defer cancelDesktop()
+	}
 	code, err := run(ctx, args, os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "jlab:", err)
@@ -278,7 +283,8 @@ Open this project's running JupyterLab session. Closing the window leaves it run
   --config PATH    Use a standalone TOML configuration instead of a project
   --url-stdin      Read a URL from stdin, for example: jlab url | jlab desktop --url-stdin
 
-The first launch downloads and verifies Electron. Later launches use the local copy.`)
+On macOS, JLab Desktop uses AppKit and system WebKit and accepts loopback URLs only.
+On Linux, the first launch downloads and verifies Electron.`)
 		}
 		return 0, nil
 	}

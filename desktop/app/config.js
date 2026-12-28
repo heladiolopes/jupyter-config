@@ -90,7 +90,7 @@ const defaults = {
     command: [], cwd: '', local_root: '',
   },
   window: { width: 1440, height: 900, remember_size: true, remember_position: true },
-  browser: { spellcheck: false, devtools: false, auth_origins: [] },
+  browser: { spellcheck: false, devtools: false, open_local_html: true, auth_origins: [] },
 };
 
 export function parseConfig(text, path, override, localRoot) {

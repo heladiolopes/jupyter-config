@@ -2,12 +2,14 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_client.provisioning import KernelProvisionerFactory, LocalProvisioner
 from jupyter_core.paths import jupyter_data_dir, jupyter_path
+from tornado.web import OutputTransform
 from traitlets import default
 from traitlets.config.loader import PyFileConfigLoader
 
@@ -54,6 +56,38 @@ def list_kernels(private_data, global_user_data):
     ]))
 
 
+class DesktopContentPolicy(OutputTransform):
+    """Add a second, browser-enforced origin boundary for the native client."""
+
+    def transform_first_chunk(self, status_code, headers, chunk, finishing):
+        request = self.request
+        if "JLabDesktop/1 Native" in request.headers.get("User-Agent", ""):
+            # Limit the explicit WebSocket source to a syntactically valid
+            # loopback authority. Preserve any CSP installed by Jupyter.
+            host = request.host.lower()
+            connect = "'self'"
+            if re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?", host):
+                scheme = "wss" if request.protocol == "https" else "ws"
+                connect += f" {scheme}://{host}"
+            headers.add(
+                "Content-Security-Policy",
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
+                "script-src-elem 'self' 'unsafe-inline' blob:; "
+                "style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
+                "img-src 'self' data: blob:; media-src 'self' data: blob:; "
+                "frame-src 'self' data: blob:; worker-src 'self' blob:; "
+                f"connect-src {connect}; "
+                "object-src 'none'; base-uri 'self'; form-action 'self'",
+            )
+            headers["X-DNS-Prefetch-Control"] = "off"
+        return status_code, headers, chunk
+
+    def __init__(self, request):
+        super().__init__(request)
+        self.request = request
+
+
 def serve(binary, state, name, generation, args):
     from jupyter_server.serverapp import ServerApp
     from jupyterlab import labapp
@@ -80,6 +114,7 @@ def serve(binary, state, name, generation, args):
 
         def init_webapp(self):
             super().init_webapp()
+            self.web_app.add_transform(DesktopContentPolicy)
             # KernelWebsocketHandler uses these legacy millisecond settings,
             # rather than ServerApp.websocket_ping_timeout (in seconds).
             settings = self.web_app.settings
@@ -112,7 +147,12 @@ def serve(binary, state, name, generation, args):
                     if extension not in entries:
                         entries.append(extension)
                 if user_hook:
-                    return user_hook(handler, page_config)
+                    page_config = user_hook(handler, page_config)
+                if "JLabDesktop/1 Native" in handler.request.headers.get("User-Agent", ""):
+                    # Lab otherwise passes the server's configured token to
+                    # its API and WebSocket clients even on cookie logins.
+                    page_config["token"] = ""
+                    page_config["appendToken"] = False
                 return page_config
 
             settings["page_config_hook"] = page_config_hook

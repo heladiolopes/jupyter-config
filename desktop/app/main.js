@@ -42,7 +42,7 @@ function openWindow({ window: preferences, server, browser, target }) {
     (platform === 'wayland' || (platform !== 'x11' && process.env.XDG_SESSION_TYPE === 'wayland'));
   const state = windowState(paths().state, preferences, screen, wayland);
   const memory = session.fromPartition('jlab', { cache: false });
-  const localHTML = server.local_root && labPath(target.url);
+  const localHTML = browser.open_local_html && server.local_root && labPath(target.url);
   secureSession(memory, target);
   win = new BrowserWindow({
     ...state.bounds, title: name, icon, show: false,

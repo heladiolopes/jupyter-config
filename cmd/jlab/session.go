@@ -288,6 +288,10 @@ func (m *session) ready(ctx context.Context) bool {
 		return false
 	}
 	defer response.Body.Close()
+	return kernelspecsResponse(response)
+}
+
+func kernelspecsResponse(response *http.Response) bool {
 	var body struct {
 		Specs map[string]json.RawMessage `json:"kernelspecs"`
 	}
