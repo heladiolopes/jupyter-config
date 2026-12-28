@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -129,7 +130,18 @@ func TestInitListsBlockingSessions(t *testing.T) {
 	tools := t.TempDir()
 	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
 	mustWrite(t, filepath.Join(tools, "uv"), "#!/bin/sh\necho UV_MUST_NOT_RUN\nexit 1\n", 0o700)
-	process, err := processInfo(os.Getpid())
+	// Managed workloads lead their own sessions. The runner itself can
+	// inherit a system session that does not qualify as a managed workload.
+	child := exec.Command("/bin/sleep", "60")
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	})
+	process, err := processInfo(child.Process.Pid)
 	if err != nil {
 		t.Fatal(err)
 	}

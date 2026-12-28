@@ -298,16 +298,18 @@ static void installMenus(void) {
     NSString *identifier = [@"JLabDesktop-" stringByAppendingString:NSUUID.UUID.UUIDString];
     [store compileContentRuleListForIdentifier:identifier encodedContentRuleList:options[@"Rules"]
                             completionHandler:^(WKContentRuleList *rules, NSError *error) {
-        if (!self.running) {
-            if (rules) [store removeContentRuleListForIdentifier:identifier completionHandler:nil];
-            return;
+        if (rules) {
+            if (self.running && !error) [scripts addContentRuleList:rules];
+            // WebKit invokes the removal callback even when cleanup succeeds.
+            [store removeContentRuleListForIdentifier:identifier completionHandler:^(NSError *removalError) {
+                (void)removalError;
+            }];
         }
+        if (!self.running) return;
         if (!rules || error) {
             [self report:@"Unable to install WebKit's network policy." fatal:YES];
             return;
         }
-        [scripts addContentRuleList:rules];
-        [store removeContentRuleListForIdentifier:identifier completionHandler:nil];
 
         NSMutableArray<NSHTTPCookie *> *cookies = [NSMutableArray array];
         NSArray *headers = [options[@"Cookies"] isKindOfClass:NSArray.class] ? options[@"Cookies"] : @[];
