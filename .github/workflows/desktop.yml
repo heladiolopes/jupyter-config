@@ -1,10 +1,9 @@
 name: Desktop
 
 on:
-  workflow_dispatch:
   pull_request:
-    paths: ['desktop/**', 'cmd/jlab/**', 'assets*.go', 'jupyter_bridge.py', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
-  push:
+    types: [closed]
+    branches: [develop]
     paths: ['desktop/**', 'cmd/jlab/**', 'assets*.go', 'jupyter_bridge.py', 'go.*', '_extensions/**', '_defaults/**', '.github/workflows/desktop.yml']
 
 permissions:
@@ -12,6 +11,7 @@ permissions:
 
 jobs:
   electron-linux:
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     steps:
@@ -73,6 +73,7 @@ jobs:
           if-no-files-found: error
 
   native-macos:
+    if: github.event.pull_request.merged == true
     strategy:
       fail-fast: false
       matrix:
