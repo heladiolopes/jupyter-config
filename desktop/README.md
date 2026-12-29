@@ -170,11 +170,11 @@ moves the Launcher to Ctrl+L and disables the desktop close shortcut.
 
 ## Platform notes
 
-- On macOS, the toolbar shows the JupyterLab page zoom. Use its minus and plus
-  buttons or **View → Zoom Out** (⌘−) and **Zoom In** (⌘+) to step between 50%
-  and 200%. Click the percentage or choose **Actual Size** (⌘0) to return to
-  100%. The last zoom is restored even when window size and position are
-  disabled. The Go-installed launcher embeds the JLab Desktop Dock icon.
+- On macOS, use **View → Zoom Out** (⌘−) and **View → Zoom In** (⌘+) to
+  change the JupyterLab page zoom between 50% and 200%. Choose
+  **View → Actual Size** (⌘0) to return to 100%. The last zoom is restored
+  even when window size and position retention are disabled. The Go-installed
+  launcher embeds the JLab Desktop Dock icon.
 - The window has native decorations. JupyterLab controls the page, context
   menus, editor keys, terminal, and file browser. macOS provides native application, Edit, View and Window menus. OS and
   compositor bindings can intercept keys before the web view receives them. Examples include application switching, system
@@ -270,9 +270,10 @@ For the native release, verify the platform and network behavior on target
 hardware. Include physical display removal,
 native keyboard and clipboard behavior, downloads and uploads, plots and
 widgets, disconnected and expired sessions, and normal quit with unsaved work.
-On macOS 26 and 27, check each zoom button and View shortcut, both zoom limits,
-zoom after quitting and relaunching with geometry retention disabled, and the
-Dock icon after a clean Go install.
+On macOS 26 and 27, confirm the title bar is free of zoom controls. Check the
+View zoom commands and shortcuts, both zoom limits, zoom after quitting and
+relaunching with geometry retention disabled, and the Dock icon after a clean
+Go install.
 
 Compare Electron and WebKit on each Mac using the same Python environment,
 notebook, project count and extensions. Alternate client order and record

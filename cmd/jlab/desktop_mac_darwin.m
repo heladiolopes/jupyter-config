@@ -10,9 +10,6 @@
 #include "_cgo_export.h"
 
 static NSString *const appName = @"JLab Desktop";
-static NSToolbarItemIdentifier const zoomOutItem = @"Zoom Out";
-static NSToolbarItemIdentifier const actualSizeItem = @"Actual Size";
-static NSToolbarItemIdentifier const zoomInItem = @"Zoom In";
 static const NSInteger zoomLevels[] = {50, 67, 80, 90, 100, 110, 125, 150, 175, 200};
 enum { actualSizeIndex = 4, zoomLevelCount = sizeof zoomLevels / sizeof zoomLevels[0] };
 
@@ -56,7 +53,7 @@ static NSTextField *addChartLabel(NSStackView *stack, NSString *text) {
 
 @interface JLabApplication : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
                                        WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply,
-                                       NSToolbarDelegate, NSMenuItemValidation>
+                                       NSMenuItemValidation>
 @property (strong) NSWindow *window;
 @property (strong) WKWebView *webView;
 @property (strong) NSDictionary *options;
@@ -69,9 +66,6 @@ static NSTextField *addChartLabel(NSStackView *stack, NSString *text) {
 @property BOOL closing;
 @property BOOL fullScreen;
 @property NSInteger zoomIndex;
-@property (strong) NSButton *zoomOutButton;
-@property (strong) NSButton *actualSizeButton;
-@property (strong) NSButton *zoomInButton;
 @property (strong) NSPanel *chartPanel;
 @property (strong) NSStackView *chartPanelBody;
 @property (strong) NSDictionary *chartSettings;
@@ -138,36 +132,11 @@ static void installMenus(void) {
 
 @implementation JLabApplication
 
-- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
-    return @[NSToolbarFlexibleSpaceItemIdentifier, zoomOutItem, actualSizeItem, zoomInItem];
-}
-
-- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
-    return [self toolbarAllowedItemIdentifiers:toolbar];
-}
-
-- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
- willBeInsertedIntoToolbar:(BOOL)flag {
-    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
-    item.label = identifier;
-    item.toolTip = identifier;
-    item.autovalidates = NO;
-    if ([identifier isEqualToString:zoomOutItem]) item.view = self.zoomOutButton;
-    if ([identifier isEqualToString:actualSizeItem]) item.view = self.actualSizeButton;
-    if ([identifier isEqualToString:zoomInItem]) item.view = self.zoomInButton;
-    return item;
-}
-
 - (void)applyZoom {
-    NSInteger percent = zoomLevels[self.zoomIndex];
-    self.webView.pageZoom = percent / 100.0;
-    self.zoomOutButton.enabled = self.zoomIndex > 0;
-    self.zoomInButton.enabled = self.zoomIndex < zoomLevelCount - 1;
-    self.actualSizeButton.title = [NSString stringWithFormat:@"%ld%%", (long)percent];
-    self.actualSizeButton.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", actualSizeItem, self.actualSizeButton.title];
+    self.webView.pageZoom = zoomLevels[self.zoomIndex] / 100.0;
 }
 
-- (void)installZoom:(NSDictionary *)saved {
+- (void)restoreZoom:(NSDictionary *)saved {
     self.zoomIndex = actualSizeIndex;
     double percent = number(saved, @"zoom").doubleValue;
     for (NSInteger index = 0; index < zoomLevelCount; index++) {
@@ -176,21 +145,6 @@ static void installMenus(void) {
             break;
         }
     }
-    NSImage *minus = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:zoomOutItem];
-    NSImage *plus = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:zoomInItem];
-    self.zoomOutButton = [NSButton buttonWithImage:minus target:self action:@selector(zoomOut:)];
-    self.zoomInButton = [NSButton buttonWithImage:plus target:self action:@selector(zoomIn:)];
-    // Reserve enough width for every preset before NSToolbar sizes the view.
-    self.actualSizeButton = [NSButton buttonWithTitle:@"100%" target:self action:@selector(actualSize:)];
-    self.zoomOutButton.accessibilityLabel = zoomOutItem;
-    self.zoomInButton.accessibilityLabel = zoomInItem;
-    self.zoomOutButton.toolTip = zoomOutItem;
-    self.zoomInButton.toolTip = zoomInItem;
-    self.actualSizeButton.toolTip = actualSizeItem;
-    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"JLab Desktop Toolbar"];
-    toolbar.delegate = self;
-    toolbar.displayMode = NSToolbarDisplayModeIconOnly;
-    self.window.toolbar = toolbar;
     [self applyZoom];
 }
 
@@ -212,8 +166,8 @@ static void installMenus(void) {
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action == @selector(showChartScripts:)) return self.webView != nil;
     if (!self.webView) return NO;
-    if (item.action == @selector(zoomOut:)) return self.zoomOutButton.enabled;
-    if (item.action == @selector(zoomIn:)) return self.zoomInButton.enabled;
+    if (item.action == @selector(zoomOut:)) return self.zoomIndex > 0;
+    if (item.action == @selector(zoomIn:)) return self.zoomIndex < zoomLevelCount - 1;
     return YES;
 }
 
@@ -479,9 +433,7 @@ static void installMenus(void) {
             self.webView.UIDelegate = self;
             self.window.contentView = self.webView;
             NSDictionary *saved = [options[@"Saved"] isKindOfClass:NSDictionary.class] ? options[@"Saved"] : @{};
-            [self installZoom:saved];
-            // Attaching a toolbar must not change the restored outer frame.
-            [self.window setFrame:frame display:NO];
+            [self restoreZoom:saved];
             if ([options[@"RememberSize"] boolValue] && number(saved, @"maximized").boolValue)
                 [self.window zoom:nil];
             [self.window makeKeyAndOrderFront:nil];
