@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -41,7 +42,7 @@ func appendBundle(script *strings.Builder, name string) error {
 
 // Script installs the adapter only on the selected JupyterLab route. Each
 // bundled runtime initializes on first use and keeps its UMD exports private.
-func Script(labPath string, approved map[string][][]byte) string {
+func Script(labPath string, approved map[string][][]byte, externalCharts bool) string {
 	path, _ := json.Marshal(labPath)
 	var script strings.Builder
 	script.WriteString("(() => {\nconst lab = ")
@@ -53,6 +54,7 @@ if (path !== lab && path !== lab + "/" &&
     !["/tree", "/workspaces"].some(route => path === lab + route || path.startsWith(lab + route + "/"))) return;
 const runtimes = Object.create(null);
 `)
+	script.WriteString("const externalCharts = " + strconv.FormatBool(externalCharts) + ";\n")
 	catalog, _ := json.Marshal(Catalog())
 	script.WriteString("const catalog = ")
 	script.Write(catalog)

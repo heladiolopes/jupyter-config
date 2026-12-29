@@ -327,7 +327,7 @@ static void installMenus(void) {
 
     WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
     configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-    configuration.applicationNameForUserAgent = @"JLabDesktop/1 Native";
+    configuration.applicationNameForUserAgent = options[@"UserAgent"];
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = NO;
     configuration.preferences.fraudulentWebsiteWarningEnabled = NO;
 
@@ -623,6 +623,12 @@ suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))comp
         [view removeFromSuperview];
     }
 
+    if ([self.options[@"AllowExternalCharts"] boolValue]) {
+        addChartLabel(body, @"External chart mode is on for this launch.");
+        addChartLabel(body, @"Charts can load scripts from jsDelivr and cdn.plot.ly and fetch data over HTTPS. Turn off browser.allow_external_charts in the desktop configuration and relaunch to manage offline approvals.");
+        return;
+    }
+
     NSButton *mode = [NSButton checkboxWithTitle:@"Use approved CDN chart scripts"
                                          target:self action:@selector(toggleChartScripts:)];
     mode.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
@@ -770,7 +776,8 @@ suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))comp
         ]];
         self.chartPanelBody = body;
     }
-    [self updateChartSettings:@"" identifier:@""];
+    if ([self.options[@"AllowExternalCharts"] boolValue]) [self renderChartScripts];
+    else [self updateChartSettings:@"" identifier:@""];
     [self.chartPanel makeKeyAndOrderFront:nil];
 }
 

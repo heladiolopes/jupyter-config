@@ -34,12 +34,13 @@ func init() {
 }
 
 type desktopWindowOptions struct {
-	URL, Rules, LocalRoot, LabPath                       string
+	URL, Rules, LocalRoot, LabPath, UserAgent            string
 	Cookies                                              []string
 	Width, Height                                        int
 	RememberSize, RememberPosition, Spellcheck, Devtools bool
 	Saved                                                json.RawMessage
 	ActiveChartScripts                                   []string
+	AllowExternalCharts                                  bool
 }
 
 func nativeSupportDirectory() (string, error) {
@@ -166,8 +167,14 @@ func (a app) prepareNativeWindow(ctx context.Context, name, config string, stdin
 	if !json.Valid(saved) {
 		saved = nil
 	}
+	externalCharts := settings.Browser.AllowExternalCharts
+	agent := desktopAgent
+	if externalCharts {
+		agent += " " + externalChartsAgent
+	}
 	options := desktopWindowOptions{
-		URL: target.url.String(), Rules: desktopRuleList(target.url), LocalRoot: target.root, Cookies: cookies,
+		URL: target.url.String(), Rules: desktopRuleList(target.url, externalCharts), LocalRoot: target.root,
+		Cookies: cookies, UserAgent: agent, AllowExternalCharts: externalCharts,
 		Width: settings.Window.Width, Height: settings.Window.Height,
 		RememberSize: settings.Window.RememberSize, RememberPosition: settings.Window.RememberPosition,
 		Spellcheck: settings.Browser.Spellcheck, Devtools: settings.Browser.Devtools, Saved: saved,
@@ -177,13 +184,16 @@ func (a app) prepareNativeWindow(ctx context.Context, name, config string, stdin
 	}
 	var chartScript *C.char
 	if options.LabPath != "" {
-		active := (chartScriptStore{filepath.Join(directory, "Chart Scripts")}).approvedScripts()
-		for _, bundle := range charts.Catalog() {
-			if active[bundle.ID] != nil {
-				options.ActiveChartScripts = append(options.ActiveChartScripts, bundle.ID)
+		var active map[string][][]byte
+		if !externalCharts {
+			active = (chartScriptStore{filepath.Join(directory, "Chart Scripts")}).approvedScripts()
+			for _, bundle := range charts.Catalog() {
+				if active[bundle.ID] != nil {
+					options.ActiveChartScripts = append(options.ActiveChartScripts, bundle.ID)
+				}
 			}
 		}
-		chartScript = C.CString(charts.Script(options.LabPath, active))
+		chartScript = C.CString(charts.Script(options.LabPath, active, externalCharts))
 	}
 	payload, err := json.Marshal(options)
 	if err != nil {

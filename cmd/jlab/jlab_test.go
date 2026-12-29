@@ -487,13 +487,19 @@ func TestJupyterSessions(t *testing.T) {
 	}
 	nativeClient := *loopbackClient
 	nativeClient.Jar = jar
-	for _, authenticate := range []bool{true, false} {
+	for _, tc := range []struct{ authenticate, externalCharts bool }{
+		{true, false}, {false, false}, {false, true},
+	} {
 		request, err := http.NewRequest(http.MethodGet, firstMeta.address()+"/lab", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("User-Agent", "JLabDesktop/1 Native")
-		if authenticate {
+		agent := "JLabDesktop/1 Native"
+		if tc.externalCharts {
+			agent += " JLabDesktopExternalCharts/1"
+		}
+		request.Header.Set("User-Agent", agent)
+		if tc.authenticate {
 			request.Header.Set("Authorization", "token "+originalToken)
 		}
 		reply, err := nativeClient.Do(request)
@@ -508,6 +514,12 @@ func TestJupyterSessions(t *testing.T) {
 		policy := strings.Join(reply.Header.Values("Content-Security-Policy"), " ")
 		if !strings.Contains(policy, "connect-src 'self' ws://") || !strings.Contains(policy, "'unsafe-eval'") {
 			t.Fatal("native Jupyter did not receive the desktop content policy")
+		}
+		scriptsAllowed := strings.Contains(policy, "script-src-elem 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://cdn.plot.ly")
+		dataAllowed := regexp.MustCompile(`connect-src 'self' ws://[^; ]+ https:;`).MatchString(policy)
+		if scriptsAllowed != tc.externalCharts || dataAllowed != tc.externalCharts ||
+			!strings.Contains(policy, "img-src 'self' data: blob:;") || !strings.Contains(policy, "frame-src 'self' data: blob:;") {
+			t.Fatalf("incorrect external chart policy: %s", policy)
 		}
 	}
 	bundle := regexp.MustCompile(`/static/lab/main\.[^"'\s?]+\.js`).Find(lab)

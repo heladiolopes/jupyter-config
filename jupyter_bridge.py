@@ -61,7 +61,8 @@ class DesktopContentPolicy(OutputTransform):
 
     def transform_first_chunk(self, status_code, headers, chunk, finishing):
         request = self.request
-        if "JLabDesktop/1 Native" in request.headers.get("User-Agent", ""):
+        agent = request.headers.get("User-Agent", "")
+        if "JLabDesktop/1 Native" in agent:
             # Limit the explicit WebSocket source to a syntactically valid
             # loopback authority. Preserve any CSP installed by Jupyter.
             host = request.host.lower()
@@ -69,11 +70,15 @@ class DesktopContentPolicy(OutputTransform):
             if re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?", host):
                 scheme = "wss" if request.protocol == "https" else "ws"
                 connect += f" {scheme}://{host}"
+            scripts = ""
+            if "JLabDesktopExternalCharts/1" in agent.split():
+                connect += " https:"
+                scripts = " https://cdn.jsdelivr.net https://cdn.plot.ly"
             headers.add(
                 "Content-Security-Policy",
                 "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
-                "script-src-elem 'self' 'unsafe-inline' blob:; "
+                f"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:{scripts}; "
+                f"script-src-elem 'self' 'unsafe-inline' blob:{scripts}; "
                 "style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
                 "img-src 'self' data: blob:; media-src 'self' data: blob:; "
                 "frame-src 'self' data: blob:; worker-src 'self' blob:; "

@@ -21,6 +21,7 @@ import (
 )
 
 const desktopAgent = "JLabDesktop/1 Native"
+const externalChartsAgent = "JLabDesktopExternalCharts/1"
 const desktopURLLimit = 65536
 
 type desktopTarget struct {
@@ -44,10 +45,11 @@ type nativeDesktopConfig struct {
 		RememberPosition bool `json:"remember_position"`
 	} `json:"window"`
 	Browser struct {
-		Spellcheck    bool     `json:"spellcheck"`
-		Devtools      bool     `json:"devtools"`
-		OpenLocalHTML bool     `json:"open_local_html"`
-		AuthOrigins   []string `json:"auth_origins"`
+		AllowExternalCharts bool     `json:"allow_external_charts"`
+		Spellcheck          bool     `json:"spellcheck"`
+		Devtools            bool     `json:"devtools"`
+		OpenLocalHTML       bool     `json:"open_local_html"`
+		AuthOrigins         []string `json:"auth_origins"`
 	} `json:"browser"`
 }
 
@@ -224,10 +226,14 @@ func desktopOrigin(u *url.URL) string {
 	return u.Scheme + "://" + u.Host
 }
 
-func desktopRuleList(u *url.URL) string {
-	allow := func(origin string) map[string]any {
+func desktopRuleList(u *url.URL, externalCharts bool) string {
+	allow := func(origin, resource string) map[string]any {
+		trigger := map[string]any{"url-filter": "^" + regexp.QuoteMeta(origin) + "/", "url-filter-is-case-sensitive": true}
+		if resource != "" {
+			trigger["resource-type"] = []string{resource}
+		}
 		return map[string]any{
-			"trigger": map[string]any{"url-filter": "^" + regexp.QuoteMeta(origin) + "/", "url-filter-is-case-sensitive": true},
+			"trigger": trigger,
 			"action":  map[string]string{"type": "ignore-previous-rules"},
 		}
 	}
@@ -237,8 +243,22 @@ func desktopRuleList(u *url.URL) string {
 	}
 	rules := []map[string]any{
 		{"trigger": map[string]string{"url-filter": "^[a-z][a-z0-9+.-]*://"}, "action": map[string]string{"type": "block"}},
-		allow(desktopOrigin(u)),
-		allow(ws + "://" + u.Host),
+		allow(desktopOrigin(u), ""),
+		allow(ws+"://"+u.Host, ""),
+	}
+	if externalCharts {
+		rules = append(rules,
+			allow("https://cdn.jsdelivr.net", "script"),
+			allow("https://cdn.plot.ly", "script"),
+			map[string]any{
+				"trigger": map[string]any{"url-filter": "^https://", "resource-type": []string{"raw"}},
+				"action":  map[string]string{"type": "ignore-previous-rules"},
+			},
+			map[string]any{
+				"trigger": map[string]string{"url-filter": "^https://[^/?#]+@"},
+				"action":  map[string]string{"type": "block"},
+			},
+		)
 	}
 	for _, key := range []string{"token", "password", "access_token"} {
 		rules = append(rules, map[string]any{

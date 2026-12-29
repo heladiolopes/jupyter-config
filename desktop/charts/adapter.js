@@ -75,6 +75,7 @@ function localVegaLoader(vega, options) {
 }
 
 function adaptAltair(script, original) {
+  if (externalCharts) return;
   const source = script.textContent;
   if (!source.includes("function(spec, embedOpt)") || !source.includes("vegaEmbed(outputDiv, spec, embedOpt)")) return;
   const paths = /\bconst paths = \{([\s\S]*?)\};/.exec(source)?.[1];
@@ -113,9 +114,43 @@ const plotlyCDN = /^https:\/\/cdn\.plot\.ly\/plotly-([234])\.\d+\.\d+(?:\.min)?\
 const plotlyInit = /^\s*import ["'](https:\/\/cdn\.plot\.ly\/plotly-[234]\.\d+\.\d+(?:\.min)?(?:\.js)?)["'];?\s*$/;
 const plotlyRequire = /^\s*require\(\["plotly"\],\s*function\(Plotly\)\s*\{/;
 
+const externalPlotly = new Map();
+let plotlyLoad = Promise.resolve();
+
+function loadExternalPlotly(url, integrity) {
+  const key = JSON.stringify([url, integrity]);
+  if (externalPlotly.has(key)) return externalPlotly.get(key);
+
+  // Plotly's classic bundle exports through window.Plotly. Serialize loads
+  // so figures for different versions each capture their own export.
+  const load = plotlyLoad.then(() => new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.crossOrigin = "anonymous";
+    if (integrity) script.integrity = integrity;
+    const previous = window.Plotly;
+    script.onload = () => {
+      script.remove();
+      const Plotly = window.Plotly;
+      if (previous === undefined) delete window.Plotly;
+      else window.Plotly = previous;
+      if (Plotly !== previous && typeof Plotly?.newPlot === "function") resolve(Plotly);
+      else reject(new Error("The Plotly CDN script did not initialize."));
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("Unable to load Plotly from the CDN."));
+    };
+    script.src = url;
+    document.head.appendChild(script);
+  }));
+  externalPlotly.set(key, load);
+  plotlyLoad = load.catch(() => { externalPlotly.delete(key); });
+  return load;
+}
+
 function adaptPlotly(script, container) {
   // Recent Plotly.py also publishes a setup output with just this CDN import.
-  // Each figure below already chooses its own local runtime.
+  // Each figure below loads the runtime it needs.
   const setup = script.type === "module" && plotlyInit.exec(script.textContent);
   if (setup) {
     // Plotly's initialization output omits the final .js used by its figure.
@@ -128,7 +163,10 @@ function adaptPlotly(script, container) {
   if (!chart) {
     if (script.textContent.includes('require.undef("plotly")')) {
       const legacy = /'plotly': \['(https:\/\/cdn\.plot\.ly\/plotly-[^']+)'\]/.exec(script.textContent);
-      if (legacy) detect([legacy[1]], true);
+      if (legacy) {
+        detect([legacy[1]], true);
+        if (externalCharts) script.textContent = "";
+      }
     }
     return;
   }
@@ -152,6 +190,16 @@ function adaptPlotly(script, container) {
   // figure uses this wrapper even when a saved notebook has no configuration.
   const legacy = plotlyRequire.test(source) && /\}\);\s*$/.test(source);
   if (!version && !legacy) return;
+  if (externalCharts && version && !legacy) {
+    const integrity = cdn.getAttribute("integrity");
+    script.jlabPlotly = () => loadExternalPlotly(request, integrity).catch(error => {
+      report(chart, error);
+      return null;
+    });
+    script.textContent = "document.currentScript.jlabPlotly().then(Plotly => {\n" +
+      "if (Plotly) {\n" + source + "\n} });";
+    return;
+  }
   const approved = version && detect([request], true);
   if (legacy) {
     source = source.replace(plotlyRequire, "(function(Plotly) {").replace(/\}\);\s*$/, "})(Plotly);");

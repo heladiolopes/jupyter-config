@@ -32,20 +32,23 @@ func nativeTestBinary(t *testing.T) string {
 	return binary
 }
 
-func startNativeTest(t *testing.T, home string, args []string, input string) (*exec.Cmd, <-chan error, *bytes.Buffer) {
+func startNativeTest(t *testing.T, home string, args []string, input string, externalCharts bool) (*exec.Cmd, <-chan error, *bytes.Buffer) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 140*time.Second)
 	t.Cleanup(cancel)
 	command := exec.CommandContext(ctx, nativeTestBinary(t), append([]string{"desktop"}, args...)...)
-	command.Env = overrideEnv(os.Environ(), map[string]string{
+	env := map[string]string{
 		"HOME": home, "PATH": "/usr/bin:/bin", "XDG_DATA_HOME": filepath.Join(home, "data"),
-		"HTTPS_PROXY": "http://127.0.0.1:1", "HTTP_PROXY": "http://127.0.0.1:1",
 		"JUPYTER_CONFIG_DIR":        filepath.Join(home, "jupyter-config"),
 		"JUPYTER_RUNTIME_DIR":       filepath.Join(home, "jupyter-runtime"),
 		"JUPYTERLAB_SETTINGS_DIR":   filepath.Join(home, "lab-settings"),
 		"JUPYTERLAB_WORKSPACES_DIR": filepath.Join(home, "workspaces"),
 		"IPYTHONDIR":                filepath.Join(home, "ipython"),
-	})
+	}
+	if !externalCharts {
+		env["HTTPS_PROXY"], env["HTTP_PROXY"] = "http://127.0.0.1:1", "http://127.0.0.1:1"
+	}
+	command.Env = overrideEnv(os.Environ(), env)
 	command.Stdin = strings.NewReader(input)
 	command.Cancel = func() error { return command.Process.Signal(os.Interrupt) }
 	command.WaitDelay = 15 * time.Second
@@ -72,11 +75,25 @@ func stopNativeTest(t *testing.T, binary *exec.Cmd, done <-chan error, logs *byt
 
 func TestNativeInstalledNetwork(t *testing.T) {
 	_ = nativeTestBinary(t)
-	var denied, authorized, upgrades atomic.Int32
+	t.Run("restricted", func(t *testing.T) { exerciseNativeNetwork(t, false) })
+	t.Run("external charts", func(t *testing.T) { exerciseNativeNetwork(t, true) })
+}
+
+func exerciseNativeNetwork(t *testing.T, externalCharts bool) {
+	t.Helper()
+	var denied, deniedTLS, authorized, upgrades atomic.Int32
 	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		denied.Add(1)
 	}))
 	defer forbidden.Close()
+	forbiddenTLS := httptest.NewUnstartedServer(http.NotFoundHandler())
+	forbiddenTLS.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			deniedTLS.Add(1)
+		}
+	}
+	forbiddenTLS.StartTLS()
+	defer forbiddenTLS.Close()
 	loaded := make(chan struct{}, 1)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/lab" && r.Header.Get("Authorization") == "token example-secret" {
@@ -84,7 +101,9 @@ func TestNativeInstalledNetwork(t *testing.T) {
 			http.SetCookie(w, &http.Cookie{Name: "session", Value: "ok", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 			return
 		}
-		if r.Header.Get("Authorization") != "" || !strings.Contains(r.Header.Get("User-Agent"), desktopAgent) ||
+		agent := r.Header.Get("User-Agent")
+		if r.Header.Get("Authorization") != "" || !strings.Contains(agent, desktopAgent) ||
+			strings.Contains(agent, externalChartsAgent) != externalCharts ||
 			strings.Contains(r.RequestURI, "example-secret") || !strings.Contains(r.Header.Get("Cookie"), "session=ok") {
 			t.Error("WebKit request did not use the imported session cookie exclusively")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -96,18 +115,25 @@ func TestNativeInstalledNetwork(t *testing.T) {
 			fmt.Fprintf(w, `<!doctype html><title>JLab native probe</title>
 <script src="%[1]s/script"></script><link rel="stylesheet" href="%[1]s/style">
 <img src="%[1]s/image"><iframe src="%[1]s/frame"></iframe>
+<script src="%[3]s/script"></script><link rel="stylesheet" href="%[3]s/style">
+<img src="%[3]s/image"><iframe src="%[3]s/frame"></iframe>
 <iframe src="/redirect"></iframe><iframe src="/credential-redirect"></iframe>
 <script>
 if (window.jlabDesktop || window.webkit?.messageHandlers?.openLocalHTML)
   throw new Error('Unexpected native operation');
 const font = new FontFace('Probe', 'url(%[1]s/font)');
 font.load().catch(() => {});
+new FontFace('TLSProbe', 'url(%[3]s/font)').load().catch(() => {});
 fetch('%[1]s/fetch').catch(() => {});
+fetch('%[3]s/fetch?access_token=example-secret').catch(() => {});
 new WebSocket('%[2]s/socket');
+new WebSocket('%[4]s/socket');
 window.open('%[1]s/popup');
+window.open('%[3]s/popup');
 const approved = new WebSocket('ws://' + location.host + '/socket');
 approved.onopen = () => fetch('/loaded');
-</script>`, forbidden.URL, "ws"+strings.TrimPrefix(forbidden.URL, "http"))
+</script>`, forbidden.URL, "ws"+strings.TrimPrefix(forbidden.URL, "http"),
+				forbiddenTLS.URL, "wss"+strings.TrimPrefix(forbiddenTLS.URL, "https"))
 		case "/redirect":
 			http.Redirect(w, r, forbidden.URL+"/redirect", http.StatusFound)
 		case "/credential-redirect":
@@ -144,7 +170,14 @@ approved.onopen = () => fetch('/loaded');
 	}))
 	defer origin.Close()
 	home := t.TempDir()
-	child, done, diagnostics := startNativeTest(t, home, []string{"--url-stdin"}, origin.URL+"/lab?token=example-secret\n")
+	if externalCharts {
+		dir := filepath.Join(home, "Library", "Application Support", "JLab Desktop")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, filepath.Join(dir, "config.toml"), "[browser]\nallow_external_charts = true\n", 0o600)
+	}
+	child, done, diagnostics := startNativeTest(t, home, []string{"--url-stdin"}, origin.URL+"/lab?token=example-secret\n", externalCharts)
 	select {
 	case <-loaded:
 	case err := <-done:
@@ -154,8 +187,9 @@ approved.onopen = () => fetch('/loaded');
 	}
 	time.Sleep(2 * time.Second)
 	stopNativeTest(t, child, done, diagnostics)
-	if denied.Load() != 0 || authorized.Load() != 1 || upgrades.Load() != 1 {
-		t.Fatalf("network policy counts: denied hits=%d authentication=%d approved WebSockets=%d", denied.Load(), authorized.Load(), upgrades.Load())
+	if denied.Load() != 0 || deniedTLS.Load() != 0 || authorized.Load() != 1 || upgrades.Load() != 1 {
+		t.Fatalf("network policy counts: forbidden HTTP=%d forbidden TLS=%d authentication=%d approved WebSockets=%d",
+			denied.Load(), deniedTLS.Load(), authorized.Load(), upgrades.Load())
 	}
 	if strings.Contains(diagnostics.String(), "example-secret") || strings.Contains(diagnostics.String(), "Downloading Electron") {
 		t.Fatal("unexpected native diagnostics")
@@ -186,9 +220,15 @@ func TestNativeInstalledNotebook(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := chartScriptStore{filepath.Join(stateDir, "Chart Scripts")}
-	var bundled, approved []byte
+	var bundled, approved, direct []byte
+	t.Run("external charts", func(t *testing.T) {
+		if os.Getenv("JLAB_TEST_CHART_CDNS") != "1" {
+			t.Skip("set JLAB_TEST_CHART_CDNS=1 to allow the test to load external chart scripts and data")
+		}
+		direct = exerciseNativeNotebook(t, home, python, altair5, repo, true)
+	})
 	t.Run("bundled", func(t *testing.T) {
-		bundled = exerciseNativeNotebook(t, home, python, altair5, repo)
+		bundled = exerciseNativeNotebook(t, home, python, altair5, repo, false)
 	})
 	t.Run("approved", func(t *testing.T) {
 		if os.Getenv("JLAB_TEST_CHART_CDNS") != "1" {
@@ -212,7 +252,7 @@ func TestNativeInstalledNotebook(t *testing.T) {
 		if len(settings.approvedScripts()) != len(charts.Catalog()) {
 			t.Fatal("the verified runtime cache is incomplete")
 		}
-		approved = exerciseNativeNotebook(t, home, python, altair5, repo)
+		approved = exerciseNativeNotebook(t, home, python, altair5, repo, false)
 		if err := settings.apply(ctx, client, "disable", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -234,16 +274,22 @@ func TestNativeInstalledNotebook(t *testing.T) {
 			t.Fatal("revoked scripts still available to new windows")
 		}
 	})
-	if len(bundled) != 0 && len(approved) != 0 {
-		if bytes.Equal(bundled, approved) {
-			t.Log("Bundled and approved paths produced identical fixture width, label and sort measurements.")
+	for _, path := range []struct {
+		name    string
+		metrics []byte
+	}{{"approved cache", approved}, {"external charts", direct}} {
+		if len(bundled) == 0 || len(path.metrics) == 0 {
+			continue
+		}
+		if bytes.Equal(bundled, path.metrics) {
+			t.Logf("Bundled and %s paths produced identical fixture width, label and sort measurements.", path.name)
 		} else {
-			t.Logf("Fixture measurements differ between bundled and approved paths. Bundled: %s Approved: %s", bundled, approved)
+			t.Logf("Fixture measurements differ. Bundled: %s %s: %s", bundled, path.name, path.metrics)
 		}
 	}
 }
 
-func exerciseNativeNotebook(t *testing.T, home, python, altair5, repo string) []byte {
+func exerciseNativeNotebook(t *testing.T, home, python, altair5, repo string, externalCharts bool) []byte {
 	t.Helper()
 	project := t.TempDir()
 	var denied atomic.Int32
@@ -253,7 +299,7 @@ func exerciseNativeNotebook(t *testing.T, home, python, altair5, repo string) []
 	}))
 	defer forbidden.Close()
 	probe := filepath.Join(repo, "desktop", "test", "native_jupyter.py")
-	fixtures := exec.Command(python, probe, "--fixtures", project, altair5, forbidden.URL)
+	fixtures := exec.Command(python, probe, "--fixtures", project, altair5, forbidden.URL, fmt.Sprint(externalCharts))
 	if output, err := fixtures.CombinedOutput(); err != nil {
 		t.Fatalf("create notebook fixtures: %v\n%s", err, output)
 	}
@@ -273,15 +319,15 @@ func exerciseNativeNotebook(t *testing.T, home, python, altair5, repo string) []
 		t.Fatal(err)
 	}
 	config := filepath.Join(project, "native.toml")
-	mustWrite(t, config, fmt.Sprintf("[server]\nurl=%q\ncommand=%s\ncwd=%q\n[window]\nremember_size=false\nremember_position=false\n",
-		address, command, project), 0o600)
+	mustWrite(t, config, fmt.Sprintf("[server]\nurl=%q\ncommand=%s\ncwd=%q\n[window]\nremember_size=false\nremember_position=false\n[browser]\nallow_external_charts=%t\n",
+		address, command, project, externalCharts), 0o600)
 	stateDir := filepath.Join(home, "Library", "Application Support", "JLab Desktop")
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	state := filepath.Join(stateDir, "window.json")
 	mustWrite(t, state, `{"zoom":125,"width":320,"height":200,"x":0,"y":0}`, 0o600)
-	binary, done, logs := startNativeTest(t, home, []string{"--config", config}, "")
+	binary, done, logs := startNativeTest(t, home, []string{"--config", config}, "", externalCharts)
 	limit := time.NewTimer(120 * time.Second)
 	defer limit.Stop()
 	poll := time.NewTicker(250 * time.Millisecond)

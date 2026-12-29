@@ -47,3 +47,12 @@ Bravo, Alpha, the widths in that order were about 333.14, 82.41 and 63.00,
 and the labels were 10.47%, 2.59% and 1.98%. The original reported chart
 was unavailable, so these measurements do not establish whether either
 path reproduces or resolves the reported mismatch.
+
+## Direct external chart mode
+
+A Linux Chromium run executed, saved, and reopened the Altair and Plotly
+fixtures with direct external loading and with bundled runtimes. The direct
+path requested both chart CDNs and rendered the Vega barley dataset from
+a separate HTTPS origin. Altair's bar widths, label values, and descending
+order matched across the two paths. The original chart was unavailable,
+so the fixture comparison leaves the reported mismatch unresolved.

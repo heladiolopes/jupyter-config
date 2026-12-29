@@ -4,10 +4,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -95,11 +98,11 @@ func TestNativeDesktopConfiguration(t *testing.T) {
 	settings, target, err := validateDesktopConfig([]byte(`{
 		"server":{"cwd":"relative", "command":["jupyter"], "local_root":"/other"},
 		"window":{"remember_position":false},
-		"browser":{"open_local_html":true}
+		"browser":{"open_local_html":true,"allow_external_charts":true}
 	}`), path, &override)
 	if err != nil || settings.Server.CWD != filepath.Join(filepath.Dir(path), "relative") ||
 		len(settings.Server.Command) != 0 || settings.Window.RememberPosition ||
-		!settings.Window.RememberSize || target.root != override.root {
+		!settings.Window.RememberSize || !settings.Browser.AllowExternalCharts || target.root != override.root {
 		t.Fatal("configuration defaults or stdin precedence changed", err)
 	}
 	for _, config := range []string{
@@ -114,6 +117,62 @@ func TestNativeDesktopConfiguration(t *testing.T) {
 	for _, suffix := range []string{"/lab/tree/notebook.ipynb", "/lab/workspaces/default", "/lab/", "/lab"} {
 		if found := desktopLabPath.FindStringSubmatch("/prefix" + suffix); len(found) != 2 || found[1] != "/prefix/lab" {
 			t.Errorf("lab route: %q", found)
+		}
+	}
+}
+
+func TestExternalChartRules(t *testing.T) {
+	target, err := parseDesktopURL("http://127.0.0.1:8888/lab", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := decodeDesktopConfig([]byte("{}"))
+	if err != nil || defaults.Browser.AllowExternalCharts {
+		t.Fatalf("external charts must default to off: %v", err)
+	}
+	for _, enabled := range []bool{false, true} {
+		var rules []struct {
+			Trigger struct {
+				Filter string   `json:"url-filter"`
+				Types  []string `json:"resource-type"`
+			} `json:"trigger"`
+			Action struct {
+				Type string `json:"type"`
+			} `json:"action"`
+		}
+		if err := json.Unmarshal([]byte(desktopRuleList(target.url, enabled)), &rules); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			url, resource string
+			blocked       bool
+		}{
+			{"https://cdn.jsdelivr.net/npm/vega@6?noext", "script", !enabled},
+			{"https://cdn.plot.ly/plotly-3.7.0.min.js", "script", !enabled},
+			{"https://data.example/chart.csv", "raw", !enabled},
+			{"https://data.example/chart.csv", "script", true},
+			{"https://data.example/chart.csv", "image", true},
+			{"https://data.example/chart.csv", "document", true},
+			{"https://data.example/chart.csv", "font", true},
+			{"wss://data.example/socket", "raw", true},
+			{"http://data.example/chart.csv", "raw", true},
+			{"https://data.example/chart.csv?token=secret", "raw", true},
+			{"https://user:password@data.example/chart.csv", "raw", true},
+			{"https://cdn.plot.ly.example/plotly-3.7.0.min.js", "script", true},
+			{"http://127.0.0.1:8888/static/lab.js", "script", false},
+			{"http://127.0.0.1:8888/lab?token=secret", "document", true},
+			{"ws://127.0.0.1:8888/kernels", "raw", false},
+		} {
+			blocked := false
+			for _, rule := range rules {
+				if (len(rule.Trigger.Types) == 0 || slices.Contains(rule.Trigger.Types, tc.resource)) &&
+					regexp.MustCompile(rule.Trigger.Filter).MatchString(tc.url) {
+					blocked = rule.Action.Type == "block"
+				}
+			}
+			if blocked != tc.blocked {
+				t.Errorf("external charts=%v %s %s: blocked=%v, want %v", enabled, tc.resource, tc.url, blocked, tc.blocked)
+			}
 		}
 	}
 }

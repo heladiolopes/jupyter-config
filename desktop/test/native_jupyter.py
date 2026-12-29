@@ -13,7 +13,7 @@ from tornado.web import OutputTransform
 from jupyter_bridge import DesktopContentPolicy
 
 
-def write_notebooks(root, altair5_python, second_origin):
+def write_notebooks(root, altair5_python, second_origin, external_charts="false"):
     import altair as alt
 
     def notebook(name, kernel, *sources):
@@ -57,12 +57,19 @@ labels = base.mark_text(align="left", dx=2).encode(
 import plotly.graph_objects as go
 go.Figure(go.Bar(y=[1, 3, 2])).show(renderer="notebook_connected")
 """)
-    notebook(
-        "native.ipynb", "python3", altair_chart, feature_importance,
-        f"""
+    remote_chart = f"""
 data = alt.UrlData({second_origin + "/chart-data.csv"!r}, format=alt.DataFormat(type="csv"))
 alt.Chart(data).mark_point().encode(x="x:Q", y="y:Q")
-""",
+"""
+    if external_charts == "true":
+        remote_chart = """
+data = alt.UrlData("https://vega.github.io/vega-datasets/data/barley.json",
+                   format=alt.DataFormat(type="json"))
+(alt.Chart(data).mark_point().encode(x="yield:Q", y="site:N")
+ .properties(title="HTTPS chart data fixture").display(renderer="svg"))
+"""
+    notebook(
+        "native.ipynb", "python3", altair_chart, feature_importance, remote_chart,
         """
 import plotly.graph_objects as go
 fig = go.Figure(go.Bar(y=[1, 3, 2]))
@@ -110,15 +117,20 @@ class NotebookProbe(OutputTransform):
 
 PROBE = br"""
 (async () => {
+    const externalCharts = navigator.userAgent.includes('JLabDesktopExternalCharts/1');
     const delay = () => new Promise(resolve => setTimeout(resolve, 100));
     async function until(test, message) {
-        for (let i = 0; i < 150; i++) {
+        for (let i = 0; i < (externalCharts ? 300 : 150); i++) {
             if (test()) return;
             await delay();
         }
         throw new Error(message);
     }
     await until(() => window.jupyterapp, 'JupyterLab did not load');
+    const requested = (origin, path) => performance.getEntriesByType('resource').some(entry => {
+        const url = new URL(entry.name);
+        return url.origin === origin && path.test(url.pathname);
+    });
     const config = JSON.parse(document.getElementById("jupyter-config-data").textContent);
     if (config.token) throw new Error("Expected a cookie-only Lab session");
     const app = window.jupyterapp;
@@ -188,6 +200,10 @@ PROBE = br"""
     await until(() => has(untrusted, '.jp-RenderedHTML'), 'Untrusted HTML output missing');
     if (has(untrusted, vega) || has(untrusted, '.vega-embed') ||
         has(untrusted, '.jp-RenderedHTML script')) throw new Error('Untrusted chart executed');
+    if (externalCharts &&
+        (requested('https://cdn.jsdelivr.net', /^\/npm\/vega/) || requested('https://cdn.plot.ly', /plotly/))) {
+        throw new Error('Untrusted output requested a chart CDN');
+    }
     untrusted.dispose();
 
     let older = await open('altair5.ipynb');
@@ -210,6 +226,16 @@ PROBE = br"""
     await checkVegaControl(panel);
     await checkFeatureImportance(panel, 'Altair 6 executed');
     await checkPlotlyControl(panel);
+    if (externalCharts) {
+        await until(() => panel.node.querySelectorAll('.vega-embed svg .mark-symbol.role-mark path').length >= 100,
+                    'The external HTTPS dataset did not render');
+        if (!requested('https://vega.github.io', /\/barley\.json$/) ||
+            !requested('https://cdn.jsdelivr.net', /^\/npm\/vega-lite@5\./) ||
+            !requested('https://cdn.jsdelivr.net', /^\/npm\/vega-lite@6\./) ||
+            !requested('https://cdn.plot.ly', /\/plotly-3\.7\.0\.min\.js$/)) {
+            throw new Error('Expected direct requests for the chart runtimes and data');
+        }
+    }
 
     panel = await saveAndReopen(panel, 'native.ipynb');
     await until(() => has(panel, '.jp-RenderedPlotly :is(.plot-img[src], .main-svg)'),
