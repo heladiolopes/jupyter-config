@@ -1,12 +1,12 @@
 import { PageConfig, URLExt } from "@jupyterlab/coreutils";
 import { IDocumentManager, IRecentsManager } from "@jupyterlab/docmanager";
 import { desktopBindings } from "./desktop.js";
-import { Clipboard, ICommandPalette, Notification } from "@jupyterlab/apputils";
+import { Clipboard, ICommandPalette, IToolbarWidgetRegistry, Notification } from "@jupyterlab/apputils";
 import { IDefaultFileBrowser } from "@jupyterlab/filebrowser";
 import { INotebookTracker } from "@jupyterlab/notebook";
 import { ISettingRegistry, SettingRegistry } from "@jupyterlab/settingregistry";
 import { IStatusBar } from "@jupyterlab/statusbar";
-import { LabIcon, fileIcon } from "@jupyterlab/ui-components";
+import { CommandToolbarButton, LabIcon, fileIcon, searchIcon } from "@jupyterlab/ui-components";
 import { CommandRegistry } from "@lumino/commands";
 import { Selector } from "@lumino/domutils";
 import { nativeHints, shortcuts } from "./shortcuts.js";
@@ -29,8 +29,8 @@ export default {
   id,
   autoStart: true,
   requires: [IDefaultFileBrowser, ISettingRegistry, IDocumentManager],
-  optional: [ICommandPalette, INotebookTracker, IStatusBar, IRecentsManager],
-  activate(app, browser, registry, documents, palette, notebooks, statusBar, recents) {
+  optional: [ICommandPalette, INotebookTracker, IStatusBar, IRecentsManager, IToolbarWidgetRegistry],
+  activate(app, browser, registry, documents, palette, notebooks, statusBar, recents, toolbarRegistry) {
     if (statusBar) modeIndicator(app.shell, browser, notebooks, statusBar);
     const contents = app.serviceManager.contents;
     const isDesktop = navigator.userAgent.includes(" JLabDesktop/1");
@@ -80,12 +80,13 @@ export default {
         icon, iconClass, fallback: fileIcon, container, className: "jp-Icon", stylesheet: "listing",
       });
     }
+    const runningCellCommand = commandId("runningCell");
     const actions = {
       copyRelativePath: copyPath("Copy Relative File Path", false),
       copyAbsolutePath: copyPath("Copy Absolute File Path", true),
       ...navigation(app, browser, notebooks, documents,
         recent => showPicker(app, browser, documents, recents, recent, renderFileIcon, openPickerHTML)),
-      ...notebookActions(app.shell, notebooks),
+      ...notebookActions(app.shell, notebooks, () => app.commands.notifyCommandChanged(runningCellCommand)),
       format: formatAction(app, notebooks),
       activate: ["Show Hints to Activate", () => hints(false)],
       focus: ["Show Hints to Focus", () => hints(true)],
@@ -95,6 +96,17 @@ export default {
       const command = commandId(name);
       app.commands.addCommand(command, { label, execute, isEnabled });
       palette?.addItem({ command, category: "GUI Hints" });
+    }
+    if (notebooks) {
+      toolbarRegistry?.addFactory("Notebook", "jlab-gui-hints-running-cell", panel => new CommandToolbarButton({
+        commands: app.commands,
+        id: runningCellCommand,
+        args: { panelId: panel.id },
+        icon: searchIcon,
+        label: "",
+        caption: actions.runningCell[0],
+        noFocusOnClick: panel.toolbar.noFocusOnClick,
+      }));
     }
     const handler = sequenceHandler((target, key) => {
       if (target.closest?.(".cm-content") && !target.closest(".jp-Terminal,input,textarea,select")) {

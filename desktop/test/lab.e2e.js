@@ -51,6 +51,95 @@ async function testTerminal(t, page, files, protocol) {
   await t.waitFor(() => assert.equal(readFileSync(join(files, 'terminal.txt'), 'utf8').trim(), 'desktop-terminal'));
 }
 
+test('the notebook toolbar jumps to the executing cell in its own panel', { timeout: 90000 }, async t => {
+  const dir = temporary(t);
+  const files = join(dir, 'files');
+  mkdirSync(files);
+  const release = join(dir, 'release');
+  const kernelspec = { name: 'python3', display_name: 'Python 3 (ipykernel)', language: 'python' };
+  function writeNotebook(name, sources) {
+    writeFileSync(join(files, name), JSON.stringify({
+      nbformat: 4, nbformat_minor: 5, metadata: { kernelspec },
+      cells: sources.map((source, index) => ({
+        id: 'cell-' + index, cell_type: 'code', metadata: {}, source, outputs: [], execution_count: null,
+      })),
+    }));
+  }
+  writeNotebook('running.ipynb', [
+    [
+      'from pathlib import Path',
+      'from time import monotonic, sleep',
+      'deadline = monotonic() + 45',
+      'print("working", flush=True)',
+      'while not Path(' + JSON.stringify(release) + ').exists() and monotonic() < deadline:',
+      '    sleep(0.05)',
+    ].join('\n'),
+    'print("queued cell finished")',
+  ]);
+  writeNotebook('other.ipynb', ['pass']);
+  const repo = resolve(import.meta.dirname, '../..');
+  cpSync(join(repo, '_extensions/jlab-gui-hints'), join(dir, 'data/labextensions/jlab-gui-hints'), { recursive: true });
+  const port = await freePort();
+  const url = 'http://127.0.0.1:' + port + '/lab/tree/running.ipynb';
+  const command = [python, '-m', 'jupyterlab', '--no-browser', '--ip=127.0.0.1', '--port=' + port,
+    '--ServerApp.port_retries=0', '--LabApp.expose_app_in_browser=True'];
+  const config = '[server]\nurl="' + url + '"\ncommand=' + JSON.stringify(command) + '\ncwd=' + JSON.stringify(files);
+  const { page } = await launch(t, config, {
+    JUPYTERLAB_SETTINGS_DIR: join(dir, 'settings'), JUPYTERLAB_WORKSPACES_DIR: join(dir, 'workspaces'),
+    JUPYTER_DATA_DIR: join(dir, 'data'), JUPYTER_PATH: join(dir, 'data'),
+    JUPYTER_RUNTIME_DIR: join(dir, 'runtime'), JUPYTER_CONFIG_DIR: join(dir, 'config'),
+    IPYTHONDIR: join(dir, 'ipython'),
+  });
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await page.waitForFunction(() => window.jupyterapp?.shell.currentWidget?.context?.path === 'running.ipynb');
+  const runningId = await page.evaluate(async () => {
+    await window.jupyterapp.restored;
+    return window.jupyterapp.shell.currentWidget.id;
+  });
+  const running = page.locator('[id=' + JSON.stringify(runningId) + ']');
+  const jump = running.getByRole('button', { name: 'Jump to running cell', exact: true });
+  await t.waitFor(async () => assert.equal(await jump.isDisabled(), true));
+  assert.equal(await jump.evaluate(button =>
+    !!(button.getRootNode().host ?? button).querySelector('[data-icon="ui-components:search"]')), true);
+  const toolbarNames = await page.evaluate(() => Array.from(window.jupyterapp.shell.currentWidget.toolbar.names()));
+  const run = toolbarNames.indexOf('run');
+  assert.deepEqual(toolbarNames.slice(run, run + 5),
+    ['run', 'interrupt', 'restart', 'restart-and-run', 'jlab-gui-hints-running-cell']);
+  await page.waitForFunction(() => window.jupyterapp.shell.currentWidget.sessionContext.session?.kernel?.status === 'idle');
+  await page.evaluate(() => { void window.jupyterapp.commands.execute('notebook:run-all-cells'); });
+  await running.locator('.jp-OutputArea').getByText('working', { exact: true }).waitFor();
+  await page.waitForFunction(() =>
+    window.jupyterapp.shell.currentWidget.content.widgets[1].model.executionState === 'running');
+  const otherId = await page.evaluate(async runningId => {
+    const { commands, shell } = window.jupyterapp;
+    const other = await commands.execute('docmanager:open', { path: 'other.ipynb' });
+    await commands.execute('application:split-tab', { id: other.id, direction: 'right' });
+    const running = Array.from(shell.widgets('main')).find(panel => panel.id === runningId);
+    running.content.activeCellIndex = 1;
+    return other.id;
+  }, runningId);
+  const other = page.locator('[id=' + JSON.stringify(otherId) + ']');
+  await other.locator('.jp-Cell').first().click();
+  const otherJump = other.getByRole('button', { name: 'Jump to running cell', exact: true });
+  assert.equal(await otherJump.isDisabled(), true);
+  await jump.click();
+  await page.waitForFunction(id => {
+    const panel = window.jupyterapp.shell.currentWidget;
+    return panel.id === id && panel.content.activeCellIndex === 0 && panel.content.mode === 'command'
+      && panel.content.activeCell.node === document.activeElement;
+  }, runningId);
+
+  await running.locator('.jp-Cell').nth(1).click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.jupyterapp.shell.currentWidget.content.activeCellIndex), 1);
+  for (const stroke of ['Space', 'c', 'r']) await page.keyboard.press(stroke);
+  await page.waitForFunction(() => window.jupyterapp.shell.currentWidget.content.activeCellIndex === 0);
+
+  writeFileSync(release, '');
+  await running.locator('.jp-OutputArea').getByText('queued cell finished', { exact: true }).waitFor();
+  await t.waitFor(async () => assert.equal(await jump.isDisabled(), true));
+});
+
 test('a managed JupyterLab instance runs the project extensions and saves a real notebook', { timeout: 120000 }, async t => {
   const dir = temporary(t);
   const files = join(dir, 'files');

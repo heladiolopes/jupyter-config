@@ -1,6 +1,16 @@
 {
   "title": "GUI Hints",
   "description": "Keyboard navigation in the GUI and Vim Normal mode.",
+  "jupyter.lab.toolbars": {
+    "Notebook": [
+      {
+        "name": "jlab-gui-hints-running-cell",
+        "command": "jlab-gui-hints:runningCell",
+        "icon": "ui-components:search",
+        "rank": 34
+      }
+    ]
+  },
   "type": "object",
   "additionalProperties": false,
   "properties": {
