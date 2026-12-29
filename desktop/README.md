@@ -213,6 +213,23 @@ re-execute live widgets when reopening a notebook to restore their kernel
 connections. Other chart libraries can use their own local Lab extensions.
 The [pinned runtime builds](charts/README.md) include their license notices.
 
+### Approved chart CDN scripts
+
+On macOS, open **View → Chart Scripts…** to see recognized external script
+URLs from trusted notebook HTML. Turn on **Use approved CDN chart scripts**,
+then choose **Allow…** beside an eligible runtime and review the exact URLs.
+Altair approvals cover Vega, Vega-Lite and Vega-Embed together. Plotly
+approvals cover `notebook_connected` HTML. The panel omits credentials,
+query strings and fragments from detected URLs.
+
+CDN mode starts off. The native app downloads on approval or retry, verifies
+the files against the built-in SHA-256 pins, and caches verified bytes in
+`~/Library/Application Support/JLab Desktop/Chart Scripts/`. Approvals apply
+across projects. Relaunch to use a newly approved runtime, apply a revocation,
+or turn off CDN mode. A verified cache works offline. Charts with unsupported
+versions or an unavailable cache use their bundled compatibility runtime
+where available. Chart data still comes from the selected Jupyter server.
+
 ## Build and test
 
 The [desktop workflow](../.github/workflows/desktop.yml) builds and exercises
@@ -228,13 +245,18 @@ GOPROXY="$APPROVED_GO_PROXY" GONOPROXY=none GOTOOLCHAIN=local CGO_ENABLED=1   go
 
 On a graphical Mac, use the installed binary and the two Python environments
 from the native workflow to exercise the WebKit network and notebook tests.
+Set `JLAB_TEST_CHART_CDNS=1` to have the test harness verify and seed the
+catalog, relaunch into a second project, and report bar widths, labels and
+order from both paths. The harness also checks that the second origin never
+receives a chart data request.
 
 ```sh
 go test ./...
 JLAB_NATIVE_TEST_BINARY="$(command -v jlab)" \
   JLAB_TEST_PYTHON=/path/to/jupyter/bin/python \
   JLAB_TEST_ALTAIR5_PYTHON=/path/to/altair5/bin/python \
-  go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 5m
+  JLAB_TEST_CHART_CDNS=1 \
+  go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 8m
 ```
 
 Use Node.js 24 or later to work on the Electron client. In `desktop/`, run

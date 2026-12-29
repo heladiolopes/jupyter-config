@@ -9,6 +9,45 @@ function runtime(name) {
   return loaded.get(name);
 }
 
+const detected = new Set();
+
+function detect(requests, bundled, display = requests) {
+  const bundle = catalog.find(entry => bundled && entry.requests.length === requests.length &&
+    entry.requests.every((url, i) => url === requests[i]));
+  const urls = display.flatMap(value => {
+    try {
+      const url = new URL(value);
+      if (!["https:", "http:"].includes(url.protocol)) return [];
+      url.username = url.password = url.search = url.hash = "";
+      return url.href.length <= 2048 ? [url.href] : [];
+    } catch {
+      return [];
+    }
+  });
+  const message = {id: bundle?.id || "", urls, bundled};
+  const key = JSON.stringify(message);
+  if (urls.length && detected.size < 256 && !detected.has(key)) {
+    detected.add(key);
+    try {
+      window.webkit?.messageHandlers?.chartScripts?.postMessage(message).catch(() => {});
+    } catch {
+      // Reporting is optional for rendering.
+    }
+  }
+  return bundle?.id;
+}
+
+function chartRuntime(approved, fallback) {
+  if (approved && (loaded.has(approved) || runtimes[approved])) {
+    try {
+      return runtime(approved);
+    } catch {
+      delete runtimes[approved];
+    }
+  }
+  return runtime(fallback);
+}
+
 function report(chart, error) {
   chart.textContent = "JLab Desktop could not render this chart. " + error.message;
   chart.setAttribute("role", "status");
@@ -38,21 +77,30 @@ function localVegaLoader(vega, options) {
 function adaptAltair(script, original) {
   const source = script.textContent;
   if (!source.includes("function(spec, embedOpt)") || !source.includes("vegaEmbed(outputDiv, spec, embedOpt)")) return;
-  const version = /"vega-lite":\s*"https:\/\/cdn\.jsdelivr\.net\/npm\/vega-lite@([56])\.[\d.]+\?noext"/.exec(source);
+  const paths = /\bconst paths = \{([\s\S]*?)\};/.exec(source)?.[1];
   const call = /\n\s*\}\)\(([\s\S]+)\);\s*$/.exec(source);
   const chart = original.previousElementSibling;
-  if (!version || !call || !chart?.id.startsWith("altair-viz-")) return;
+  if (!call || !chart?.id.startsWith("altair-viz-")) return;
   let spec, options;
   try {
     [spec, options] = JSON.parse("[" + call[1] + "]");
   } catch {
     return;
   }
-  const schema = new RegExp("^https://vega\\.github\\.io/schema/vega-lite/v" + version[1] + "\\.");
-  if (!schema.test(spec?.$schema) || !options || typeof options !== "object") return;
+  const version = /^https:\/\/vega\.github\.io\/schema\/vega-lite\/v([56])\./.exec(spec?.$schema);
+  if (!options || typeof options !== "object") return;
+  const entries = Array.from((paths || "").matchAll(/(?:^|,)\s*"(vega|vega-lite|vega-embed)"\s*:\s*"([^"\r\n]+)"(?=\s*(?:,|$))/g));
+  const requests = ["vega", "vega-lite", "vega-embed"].map(name => {
+    const urls = entries.filter(entry => entry[1] === name);
+    return urls.length === 1 ? urls[0][2] : "";
+  });
+  const lite = /^https:\/\/cdn\.jsdelivr\.net\/npm\/vega-lite@([56])\.\d+\.\d+\?noext$/.exec(requests[1]);
+  const bundled = !!version && version[1] === lite?.[1];
+  const approved = detect(requests, bundled);
+  if (!bundled) return;
   script.jlabRenderChart = async () => {
     try {
-      const {vega, vegaEmbed} = runtime("vega" + version[1]);
+      const {vega, vegaEmbed} = chartRuntime(approved, "vega" + version[1]);
       await vegaEmbed(chart, spec, {...options, loader: localVegaLoader(vega, options.loader)});
     } catch (error) {
       report(chart, error);
@@ -61,26 +109,39 @@ function adaptAltair(script, original) {
   script.textContent = "document.currentScript.jlabRenderChart();";
 }
 
-const plotlyCDN = /^https:\/\/cdn\.plot\.ly\/plotly-([234])\.\d+\.\d+(?:\.min)?\.js$/;
-const plotlyInit = /^\s*import ["']https:\/\/cdn\.plot\.ly\/plotly-[234]\.\d+\.\d+(?:\.min)?(?:\.js)?["'];?\s*$/;
+const plotlyCDN = /^https:\/\/cdn\.plot\.ly\/plotly-([234])\.\d+\.\d+(?:\.min)?\.js(?:[?#].*)?$/;
+const plotlyInit = /^\s*import ["'](https:\/\/cdn\.plot\.ly\/plotly-[234]\.\d+\.\d+(?:\.min)?(?:\.js)?)["'];?\s*$/;
 const plotlyRequire = /^\s*require\(\["plotly"\],\s*function\(Plotly\)\s*\{/;
 
 function adaptPlotly(script, container) {
   // Recent Plotly.py also publishes a setup output with just this CDN import.
   // Each figure below already chooses its own local runtime.
-  if (script.type === "module" && plotlyInit.test(script.textContent)) {
+  const setup = script.type === "module" && plotlyInit.exec(script.textContent);
+  if (setup) {
+    // Plotly's initialization output omits the final .js used by its figure.
+    const url = setup[1];
+    detect([url.endsWith(".js") ? url : url + ".js"], true, [url]);
     script.textContent = "";
     return;
   }
   const chart = container.querySelector("div.plotly-graph-div[id]");
-  if (!chart) return;
+  if (!chart) {
+    if (script.textContent.includes('require.undef("plotly")')) {
+      const legacy = /'plotly': \['(https:\/\/cdn\.plot\.ly\/plotly-[^']+)'\]/.exec(script.textContent);
+      if (legacy) detect([legacy[1]], true);
+    }
+    return;
+  }
   // A standalone figure contains its own CDN loader. Keep the source attribute
   // on the inert clone so the subsequent plotting script can select its major.
   const cdn = container.querySelector('script[src^="https://cdn.plot.ly/plotly-"]');
-  const version = plotlyCDN.exec(cdn?.getAttribute("src") || "");
+  const request = cdn?.getAttribute("src");
+  const version = plotlyCDN.exec(request || "");
   if (script.hasAttribute("src")) {
-    if (version && (plotlyCDN.test(script.getAttribute("src")) ||
-        script.getAttribute("src") === "https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-AMS-MML_SVG")) {
+    const src = script.getAttribute("src");
+    if (!plotlyCDN.test(src)) detect([src], false);
+    if (version && (plotlyCDN.test(src) ||
+        src === "https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-AMS-MML_SVG")) {
       script.type = "application/json";
     }
     return;
@@ -91,12 +152,13 @@ function adaptPlotly(script, container) {
   // figure uses this wrapper even when a saved notebook has no configuration.
   const legacy = plotlyRequire.test(source) && /\}\);\s*$/.test(source);
   if (!version && !legacy) return;
+  const approved = version && detect([request], true);
   if (legacy) {
     source = source.replace(plotlyRequire, "(function(Plotly) {").replace(/\}\);\s*$/, "})(Plotly);");
   }
   script.jlabPlotly = () => {
     try {
-      return runtime("plotly" + (version?.[1] || "2"));
+      return chartRuntime(approved, "plotly" + (version?.[1] || "2"));
     } catch (error) {
       report(chart, error);
       return null;

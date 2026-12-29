@@ -121,10 +121,11 @@ jobs:
       - name: Exercise the installed WebKit client
         run: |
           python -m venv "$RUNNER_TEMP/jupyter"
-          "$RUNNER_TEMP/jupyter/bin/python" -m pip install 'jupyterlab>=4.4,<5' ipykernel ipywidgets matplotlib ipympl anywidget 'altair>=6,<7' 'plotly>=6,<7'
+          "$RUNNER_TEMP/jupyter/bin/python" -m pip install 'jupyterlab>=4.4,<5' ipykernel ipywidgets matplotlib ipympl anywidget 'altair==6.4.0' 'plotly==6.9.0'
           python -m venv "$RUNNER_TEMP/altair5"
-          "$RUNNER_TEMP/altair5/bin/python" -m pip install ipykernel nbformat typing_extensions 'altair>=5,<6' 'plotly>=5,<6'
+          "$RUNNER_TEMP/altair5/bin/python" -m pip install ipykernel nbformat typing_extensions 'altair==5.5.0' 'plotly==5.24.1'
           export JLAB_TEST_PYTHON="$RUNNER_TEMP/jupyter/bin/python"
           export JLAB_TEST_ALTAIR5_PYTHON="$RUNNER_TEMP/altair5/bin/python"
           export JLAB_NATIVE_TEST_BINARY="$RUNNER_TEMP/native-bin/jlab"
-          go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 5m
+          export JLAB_TEST_CHART_CDNS=1
+          go test ./cmd/jlab -v -run '^TestNativeInstalled' -timeout 8m

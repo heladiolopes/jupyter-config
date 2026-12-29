@@ -21,3 +21,29 @@ The `.js.gz` files contain the unmodified minified JavaScript compressed with
 `package/plotly.min.js` from the Plotly distributions. Update the matching pins
 in `charts.go` and the [license notices](THIRD-PARTY-LICENSES.txt) with each
 runtime update.
+
+## Opt-in CDN catalog
+
+[The catalog](catalog.go) maps the notebook renderer's declarations to exact
+HTTPS download URLs and SHA-256 digests. Altair 5.5.0 emits Vega-Lite 5.20.1
+and Altair 6.4.0 emits 6.4.1. The Plotly 6.9.0 fixture emits Plotly.js 3.7.0.
+The catalog resolves Altair's Vega and Vega-Embed major aliases to pinned
+builds. Each download must return HTTP 200 directly. Verify the hash against
+the corresponding upstream distribution when adding a catalog entry.
+
+On macOS 26 and 27, start with a fresh app profile and monitor outgoing
+connections. Enable CDN mode and open the untrusted fixture before approving.
+Check that enabling and opening the notebook produce no requests to the
+catalog hosts. Execute a trusted fixture, review and allow its pinned URLs,
+then relaunch in another project with external access blocked. Check the
+approved state and chart rendering, revoke the approval, and relaunch again
+to verify fallback. Repeat with CDN mode off. Check the failed-download
+message and **Retry Download** with external access blocked.
+
+The Altair and Plotly fixtures executed, saved and reopened in both paths in
+a Linux Chromium check. Altair rendered identically in the two paths, and the
+second origin received zero chart data requests. In both Altair versions the descending order was Zulu,
+Bravo, Alpha, the widths in that order were about 333.14, 82.41 and 63.00,
+and the labels were 10.47%, 2.59% and 1.98%. The original reported chart
+was unavailable, so these measurements do not establish whether either
+path reproduces or resolves the reported mismatch.

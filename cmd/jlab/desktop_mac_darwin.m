@@ -39,6 +39,21 @@ char *jlab_parse_toml(const char *parser, const char *source) {
     }
 }
 
+@interface JLabChartList : NSView
+@end
+
+@implementation JLabChartList
+- (BOOL)isFlipped { return YES; }
+@end
+
+static NSTextField *addChartLabel(NSStackView *stack, NSString *text) {
+    NSTextField *label = [NSTextField wrappingLabelWithString:text];
+    label.selectable = YES;
+    [stack addArrangedSubview:label];
+    [label.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
+    return label;
+}
+
 @interface JLabApplication : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
                                        WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply,
                                        NSToolbarDelegate, NSMenuItemValidation>
@@ -57,6 +72,15 @@ char *jlab_parse_toml(const char *parser, const char *source) {
 @property (strong) NSButton *zoomOutButton;
 @property (strong) NSButton *actualSizeButton;
 @property (strong) NSButton *zoomInButton;
+@property (strong) NSPanel *chartPanel;
+@property (strong) NSStackView *chartPanelBody;
+@property (strong) NSDictionary *chartSettings;
+@property (strong) NSMutableDictionary<NSString *, NSMutableOrderedSet<NSString *> *> *detectedChartBundles;
+@property (strong) NSMutableDictionary<NSString *, NSNumber *> *unsupportedChartURLs;
+@property NSUInteger chartReports;
+@property BOOL chartSettingsBusy;
+- (void)showChartScripts:(id)sender;
+- (NSButton *)chartButton:(NSString *)title action:(SEL)action identifier:(NSString *)identifier enabled:(BOOL)enabled;
 - (void)open:(NSDictionary *)options charts:(NSString *)charts;
 - (void)zoomOut:(id)sender;
 - (void)actualSize:(id)sender;
@@ -103,6 +127,7 @@ static void installMenus(void) {
     NSMenuItem *fullScreen = [view addItemWithTitle:@"Toggle Full Screen"
                                             action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
     fullScreen.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
+    [view addItemWithTitle:@"Chart Scripts…" action:@selector(showChartScripts:) keyEquivalent:@""].target = host;
     NSMenu *windows = addMenu(bar, @"Window");
     [windows addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     [windows addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
@@ -185,6 +210,7 @@ static void installMenus(void) {
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(showChartScripts:)) return self.webView != nil;
     if (!self.webView) return NO;
     if (item.action == @selector(zoomOut:)) return self.zoomOutButton.enabled;
     if (item.action == @selector(zoomIn:)) return self.zoomInButton.enabled;
@@ -288,6 +314,7 @@ static void installMenus(void) {
     self.running = NO;
     [self saveState];
     if (NSApp.modalWindow) [NSApp abortModal];
+    [self.chartPanel close];
     [self.webView stopLoading];
     [self.webView.configuration.userContentController removeAllScriptMessageHandlers];
     self.window.delegate = nil;
@@ -372,6 +399,9 @@ static void installMenus(void) {
     [scripts addUserScript:[[WKUserScript alloc] initWithSource:cookieAuth
              injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     if (charts.length) {
+        self.detectedChartBundles = [NSMutableDictionary dictionary];
+        self.unsupportedChartURLs = [NSMutableDictionary dictionary];
+        [scripts addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"chartScripts"];
         [scripts addUserScript:[[WKUserScript alloc] initWithSource:charts
                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     }
@@ -631,8 +661,208 @@ suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))comp
         [path hasPrefix:[lab stringByAppendingString:@"/workspaces/"]];
 }
 
+- (void)renderChartScripts {
+    if (!self.chartPanel) return;
+    NSDictionary *settings = self.chartSettings;
+    BOOL enabled = [settings[@"enabled"] boolValue];
+    NSStackView *body = self.chartPanelBody;
+    for (NSView *view in body.arrangedSubviews.copy) {
+        [body removeArrangedSubview:view];
+        [view removeFromSuperview];
+    }
+
+    NSButton *mode = [NSButton checkboxWithTitle:@"Use approved CDN chart scripts"
+                                         target:self action:@selector(toggleChartScripts:)];
+    mode.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    mode.enabled = settings[@"bundles"] != nil && settings[@"bundles"] != NSNull.null && !self.chartSettingsBusy;
+    [body addArrangedSubview:mode];
+    addChartLabel(body, @"Approvals apply across projects. Script changes take effect the next time you launch JLab Desktop.");
+    if (self.chartSettingsBusy) addChartLabel(body, @"Updating chart scripts…");
+    if (settings[@"error"]) addChartLabel(body, settings[@"error"]);
+
+    NSArray *bundles = [settings[@"bundles"] isKindOfClass:NSArray.class] ? settings[@"bundles"] : @[];
+    NSArray *active = [self.options[@"ActiveChartScripts"] isKindOfClass:NSArray.class]
+        ? self.options[@"ActiveChartScripts"] : @[];
+    BOOL hasRows = NO;
+    for (NSDictionary *bundle in bundles) {
+        NSString *identifier = bundle[@"id"];
+        NSOrderedSet *urls = self.detectedChartBundles[identifier];
+        BOOL approved = [bundle[@"approved"] boolValue], cached = [bundle[@"cached"] boolValue];
+        BOOL inUse = [active containsObject:identifier];
+        if (!urls.count && !approved && !inUse) continue;
+        hasRows = YES;
+        addChartLabel(body, bundle[@"title"]).font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+        for (NSString *url in urls) addChartLabel(body, url);
+
+        NSString *current = inUse ? @"Approved CDN runtime for this launch" : @"Bundled runtime for this launch";
+        NSString *next;
+        if (approved && !cached) next = @"Approved · verified scripts unavailable";
+        else if (approved && !enabled) next = @"Approved · CDN mode off";
+        else if (approved) next = @"Approved";
+        else if (inUse && !urls.count) next = @"Approval revoked";
+        else next = @"Eligible for approval";
+        addChartLabel(body, [NSString stringWithFormat:@"%@ · %@", current, next]).textColor = NSColor.secondaryLabelColor;
+
+        NSStackView *actions = [NSStackView stackViewWithViews:@[]];
+        actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        if (approved) {
+            if (!cached) {
+                [actions addArrangedSubview:[self chartButton:@"Retry Download" action:@selector(retryChartScript:)
+                                                   identifier:identifier enabled:enabled]];
+            }
+            [actions addArrangedSubview:[self chartButton:@"Revoke" action:@selector(revokeChartScript:)
+                                               identifier:identifier enabled:YES]];
+        } else if (urls.count) {
+            [actions addArrangedSubview:[self chartButton:@"Allow…" action:@selector(allowChartScript:)
+                                               identifier:identifier enabled:enabled]];
+        }
+        if (actions.arrangedSubviews.count) [body addArrangedSubview:actions];
+    }
+    for (NSString *url in [self.unsupportedChartURLs.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        hasRows = YES;
+        addChartLabel(body, url);
+        addChartLabel(body, self.unsupportedChartURLs[url].boolValue
+            ? @"Unsupported version · using bundled runtime" : @"Unsupported").textColor = NSColor.secondaryLabelColor;
+    }
+    if (!hasRows && !self.chartSettingsBusy) addChartLabel(body, @"No external chart scripts detected in trusted notebook output.");
+}
+
+- (NSButton *)chartButton:(NSString *)title action:(SEL)action identifier:(NSString *)identifier enabled:(BOOL)enabled {
+    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
+    button.identifier = identifier;
+    button.enabled = enabled && !self.chartSettingsBusy;
+    return button;
+}
+
+- (void)updateChartSettings:(NSString *)action identifier:(NSString *)identifier {
+    if (self.chartSettingsBusy) return;
+    self.chartSettingsBusy = YES;
+    [self renderChartScripts];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        char *result = jlab_chart_settings((char *)action.UTF8String, (char *)identifier.UTF8String);
+        NSData *data = [NSData dataWithBytes:result length:strlen(result)];
+        free(result);
+        NSDictionary *settings = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!self.running) return;
+            self.chartSettings = settings;
+            self.chartSettingsBusy = NO;
+            [self renderChartScripts];
+        });
+    });
+}
+
+- (void)toggleChartScripts:(NSButton *)sender {
+    [self updateChartSettings:sender.state == NSControlStateValueOn ? @"enable" : @"disable" identifier:@""];
+}
+
+- (void)allowChartScript:(NSButton *)sender {
+    NSString *identifier = sender.identifier;
+    for (NSDictionary *bundle in self.chartSettings[@"bundles"]) {
+        if (![bundle[@"id"] isEqualToString:identifier]) continue;
+        NSMutableArray *urls = [NSMutableArray array];
+        for (NSDictionary *file in bundle[@"files"]) [urls addObject:file[@"url"]];
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = [NSString stringWithFormat:@"Allow %@?", bundle[@"title"]];
+        alert.informativeText = [urls componentsJoinedByString:@"\n"];
+        [alert addButtonWithTitle:@"Cancel"];
+        [alert addButtonWithTitle:@"Allow"].keyEquivalent = @"";
+        [alert beginSheetModalForWindow:self.chartPanel completionHandler:^(NSModalResponse response) {
+            if (response == NSAlertSecondButtonReturn) [self updateChartSettings:@"allow" identifier:identifier];
+        }];
+        break;
+    }
+}
+
+- (void)retryChartScript:(NSButton *)sender {
+    [self updateChartSettings:@"retry" identifier:sender.identifier];
+}
+
+- (void)revokeChartScript:(NSButton *)sender {
+    [self updateChartSettings:@"revoke" identifier:sender.identifier];
+}
+
+- (void)showChartScripts:(id)sender {
+    if (!self.chartPanel) {
+        NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+            NSWindowStyleMaskResizable | NSWindowStyleMaskUtilityWindow;
+        self.chartPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 670, 470) styleMask:style
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        self.chartPanel.releasedWhenClosed = NO;
+        self.chartPanel.title = @"Chart Scripts";
+        self.chartPanel.minSize = NSMakeSize(420, 290);
+        [self.chartPanel center];
+
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:self.chartPanel.contentView.bounds];
+        scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        scroll.hasVerticalScroller = YES;
+        self.chartPanel.contentView = scroll;
+        NSView *document = [[JLabChartList alloc] init];
+        document.translatesAutoresizingMaskIntoConstraints = NO;
+        scroll.documentView = document;
+
+        NSStackView *body = [NSStackView stackViewWithViews:@[]];
+        body.translatesAutoresizingMaskIntoConstraints = NO;
+        body.orientation = NSUserInterfaceLayoutOrientationVertical;
+        body.alignment = NSLayoutAttributeLeading;
+        body.spacing = 8;
+        [document addSubview:body];
+        [NSLayoutConstraint activateConstraints:@[
+            [document.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
+            [document.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
+            [document.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
+            [document.topAnchor constraintEqualToAnchor:body.topAnchor constant:-18],
+            [document.bottomAnchor constraintEqualToAnchor:body.bottomAnchor constant:18],
+            [body.leadingAnchor constraintEqualToAnchor:document.leadingAnchor constant:18],
+            [body.trailingAnchor constraintEqualToAnchor:document.trailingAnchor constant:-18],
+        ]];
+        self.chartPanelBody = body;
+    }
+    [self updateChartSettings:@"" identifier:@""];
+    [self.chartPanel makeKeyAndOrderFront:nil];
+}
+
+- (void)recordChartScripts:(id)body {
+    if (![body isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *message = body;
+    NSArray *urls = message[@"urls"];
+    NSString *identifier = message[@"id"];
+    if (![urls isKindOfClass:NSArray.class] || urls.count > 3 ||
+        ![identifier isKindOfClass:NSString.class] || identifier.length > 64 ||
+        self.chartReports >= 256) return;
+
+    NSMutableOrderedSet *detected = self.detectedChartBundles[identifier];
+    if (identifier.length && !detected) {
+        detected = [NSMutableOrderedSet orderedSet];
+        self.detectedChartBundles[identifier] = detected;
+    }
+    self.chartReports++;
+    for (id entry in urls) {
+        if (![entry isKindOfClass:NSString.class] || [entry length] > 2048) continue;
+        NSURLComponents *url = [NSURLComponents componentsWithString:entry];
+        if (!url.host.length || !([url.scheme isEqualToString:@"https"] || [url.scheme isEqualToString:@"http"])) continue;
+        url.user = nil;
+        url.password = nil;
+        url.query = nil;
+        url.fragment = nil;
+        if (!url.string) continue;
+        if (detected) [detected addObject:url.string];
+        else self.unsupportedChartURLs[url.string] = @([number(message, @"bundled") boolValue]);
+    }
+    if (self.chartPanel.isVisible) [self renderChartScripts];
+}
+
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
                  replyHandler:(void (^)(id, NSString *))reply {
+    if ([message.name isEqualToString:@"chartScripts"]) {
+        if (message.webView == self.webView && message.frameInfo.mainFrame &&
+            [self allowsOrigin:message.frameInfo.securityOrigin] &&
+            [self isLabPage:message.frameInfo.request.URL] && [self isLabPage:self.webView.URL]) {
+            [self recordChartScripts:message.body];
+        }
+        reply(nil, nil);
+        return;
+    }
     NSString *root = self.options[@"LocalRoot"];
     if (![message.name isEqualToString:@"openLocalHTML"] || !root.length ||
         message.webView != self.webView || !message.frameInfo.mainFrame ||

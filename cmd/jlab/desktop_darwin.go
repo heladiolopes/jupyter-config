@@ -38,14 +38,22 @@ type desktopWindowOptions struct {
 	Width, Height                                        int
 	RememberSize, RememberPosition, Spellcheck, Devtools bool
 	Saved                                                json.RawMessage
+	ActiveChartScripts                                   []string
+}
+
+func nativeSupportDirectory() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "Library", "Application Support", "JLab Desktop"), nil
 }
 
 func (a app) desktop(ctx context.Context, name, config string, stdin bool) error {
-	home, err := os.UserHomeDir()
+	directory, err := nativeSupportDirectory()
 	if err != nil {
 		return err
 	}
-	directory := filepath.Join(home, "Library", "Application Support", "JLab Desktop")
 	statePath := filepath.Join(directory, "window.json")
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -166,20 +174,27 @@ func (a app) prepareNativeWindow(ctx context.Context, name, config string, stdin
 	if path := desktopLabPath.FindStringSubmatch(target.url.Path); path != nil {
 		options.LabPath = path[1]
 	}
+	var chartScript *C.char
+	if options.LabPath != "" {
+		active := (chartScriptStore{filepath.Join(directory, "Chart Scripts")}).approvedScripts()
+		for _, bundle := range charts.Catalog() {
+			if active[bundle.ID] != nil {
+				options.ActiveChartScripts = append(options.ActiveChartScripts, bundle.ID)
+			}
+		}
+		chartScript = C.CString(charts.Script(options.LabPath, active))
+	}
 	payload, err := json.Marshal(options)
 	if err != nil {
+		C.free(unsafe.Pointer(chartScript))
 		return errors.New("Unable to prepare the desktop window.")
 	}
 	if ctx.Err() == nil {
 		message := C.CString(string(payload))
-		var chartScript *C.char
-		if options.LabPath != "" {
-			chartScript = C.CString(charts.Script(options.LabPath))
-		}
 		C.jlab_show_window(message, chartScript)
-		C.free(unsafe.Pointer(chartScript))
 		C.free(unsafe.Pointer(message))
 	}
+	C.free(unsafe.Pointer(chartScript))
 	if owned == nil {
 		<-ctx.Done()
 		return nil
@@ -243,4 +258,33 @@ func jlab_local_html(root, path *C.char) *C.char {
 		return nil
 	}
 	return C.CString(file)
+}
+
+//export jlab_chart_settings
+func jlab_chart_settings(action, bundleID *C.char) *C.char {
+	type panel struct {
+		Enabled bool                `json:"enabled"`
+		Bundles []chartScriptStatus `json:"bundles"`
+		Error   string              `json:"error,omitempty"`
+	}
+	var result panel
+	directory, err := nativeSupportDirectory()
+	if err == nil {
+		store := chartScriptStore{filepath.Join(directory, "Chart Scripts")}
+		if command := C.GoString(action); command != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			client := chartHTTPClient()
+			defer client.CloseIdleConnections()
+			if applyErr := store.apply(ctx, client, command, C.GoString(bundleID)); applyErr != nil {
+				result.Error = applyErr.Error()
+			}
+		}
+		result.Enabled, result.Bundles, err = store.status()
+	}
+	if err != nil {
+		result.Error = "Unable to read chart script preferences in Application Support."
+	}
+	data, _ := json.Marshal(result)
+	return C.CString(string(data))
 }

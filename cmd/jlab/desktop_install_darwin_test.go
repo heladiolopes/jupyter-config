@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/heladiolopes/jupyter-config/desktop/charts"
 )
 
 func nativeTestBinary(t *testing.T) string {
@@ -179,6 +181,71 @@ func TestNativeInstalledNotebook(t *testing.T) {
 	}
 	t.Setenv("PYTHONPATH", repo)
 	home := t.TempDir()
+	stateDir := filepath.Join(home, "Library", "Application Support", "JLab Desktop")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := chartScriptStore{filepath.Join(stateDir, "Chart Scripts")}
+	var bundled, approved []byte
+	t.Run("bundled", func(t *testing.T) {
+		bundled = exerciseNativeNotebook(t, home, python, altair5, repo)
+	})
+	t.Run("approved", func(t *testing.T) {
+		if os.Getenv("JLAB_TEST_CHART_CDNS") != "1" {
+			t.Skip("set JLAB_TEST_CHART_CDNS=1 to fetch and verify the catalog in the test harness")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		client := chartHTTPClient()
+		defer client.CloseIdleConnections()
+		if err := settings.apply(ctx, client, "enable", ""); err != nil {
+			t.Fatal(err)
+		}
+		if len(settings.approvedScripts()) != 0 {
+			t.Fatal("CDN mode activated scripts without approval")
+		}
+		for _, bundle := range charts.Catalog() {
+			if err := settings.apply(ctx, client, "allow", bundle.ID); err != nil {
+				t.Fatalf("test approval for %s: %v", bundle.Title, err)
+			}
+		}
+		if len(settings.approvedScripts()) != len(charts.Catalog()) {
+			t.Fatal("the verified runtime cache is incomplete")
+		}
+		approved = exerciseNativeNotebook(t, home, python, altair5, repo)
+		if err := settings.apply(ctx, client, "disable", ""); err != nil {
+			t.Fatal(err)
+		}
+		if len(settings.approvedScripts()) != 0 {
+			t.Fatal("turning off CDN mode left scripts available to new windows")
+		}
+		if err := settings.apply(ctx, client, "enable", ""); err != nil {
+			t.Fatal(err)
+		}
+		if len(settings.approvedScripts()) != len(charts.Catalog()) {
+			t.Fatal("turning CDN mode back on lost approved scripts")
+		}
+		for _, bundle := range charts.Catalog() {
+			if err := settings.apply(ctx, client, "revoke", bundle.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(settings.approvedScripts()) != 0 {
+			t.Fatal("revoked scripts still available to new windows")
+		}
+	})
+	if len(bundled) != 0 && len(approved) != 0 {
+		if bytes.Equal(bundled, approved) {
+			t.Log("Bundled and approved paths produced identical fixture width, label and sort measurements.")
+		} else {
+			t.Logf("Fixture measurements differ between bundled and approved paths. Bundled: %s Approved: %s", bundled, approved)
+		}
+	}
+}
+
+func exerciseNativeNotebook(t *testing.T, home, python, altair5, repo string) []byte {
+	t.Helper()
+	project := t.TempDir()
 	var denied atomic.Int32
 	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		denied.Add(1)
@@ -186,7 +253,7 @@ func TestNativeInstalledNotebook(t *testing.T) {
 	}))
 	defer forbidden.Close()
 	probe := filepath.Join(repo, "desktop", "test", "native_jupyter.py")
-	fixtures := exec.Command(python, probe, "--fixtures", home, altair5, forbidden.URL)
+	fixtures := exec.Command(python, probe, "--fixtures", project, altair5, forbidden.URL)
 	if output, err := fixtures.CombinedOutput(); err != nil {
 		t.Fatalf("create notebook fixtures: %v\n%s", err, output)
 	}
@@ -205,9 +272,9 @@ func TestNativeInstalledNotebook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(home, "native.toml")
+	config := filepath.Join(project, "native.toml")
 	mustWrite(t, config, fmt.Sprintf("[server]\nurl=%q\ncommand=%s\ncwd=%q\n[window]\nremember_size=false\nremember_position=false\n",
-		address, command, home), 0o600)
+		address, command, project), 0o600)
 	stateDir := filepath.Join(home, "Library", "Application Support", "JLab Desktop")
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -226,12 +293,12 @@ func TestNativeInstalledNotebook(t *testing.T) {
 		case <-limit.C:
 			t.Fatal("the WebKit notebook did not save output or the terminal did not execute its command")
 		case <-poll.C:
-			if failure, _ := os.ReadFile(filepath.Join(home, "native-failed.txt")); len(failure) != 0 {
+			if failure, _ := os.ReadFile(filepath.Join(project, "native-failed.txt")); len(failure) != 0 {
 				t.Fatalf("notebook probe: %s", failure)
 			}
-			notebook, _ := os.ReadFile(filepath.Join(home, "native.ipynb"))
-			terminal, _ := os.ReadFile(filepath.Join(home, "native-terminal.txt"))
-			rendered, _ := os.ReadFile(filepath.Join(home, "native-rendered.json"))
+			notebook, _ := os.ReadFile(filepath.Join(project, "native.ipynb"))
+			terminal, _ := os.ReadFile(filepath.Join(project, "native-terminal.txt"))
+			rendered, _ := os.ReadFile(filepath.Join(project, "native-rendered.json"))
 			if bytes.Contains(notebook, []byte(`"image/svg+xml"`)) && bytes.Contains(notebook, []byte(`"image/png"`)) &&
 				bytes.Contains(notebook, []byte(`"application/vnd.jupyter.widget-view+json"`)) && len(rendered) != 0 &&
 				strings.TrimSpace(string(terminal)) == "connected" {
@@ -248,7 +315,8 @@ func TestNativeInstalledNotebook(t *testing.T) {
 				if err != nil || json.Unmarshal(data, &saved) != nil || len(saved) != 1 || saved["zoom"] != float64(125) {
 					t.Fatalf("zoom did not persist independently from geometry: %s (%v)", data, err)
 				}
-				return
+				t.Logf("Altair fixture measurements: %s", rendered)
+				return rendered
 			}
 		}
 	}
